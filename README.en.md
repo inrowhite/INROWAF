@@ -52,12 +52,12 @@ We ran OpenResty 1.25.3.2 with one worker and 16 persistent connections on a sin
 
 | Allowed request | No WAF | INROWAF | Throughput drop | Added P95 latency |
 | --- | ---: | ---: | ---: | ---: |
-| Plain GET | 41,771 | 10,749 | 74.3% | +1.301 ms |
-| GET with 5 parameters | 40,004 | 10,460 | 73.9% | +1.354 ms |
-| 4 KiB JSON POST | 15,931 | 1,395 | 91.2% | +10.656 ms |
-| 4 KiB Cookie | 22,193 | 3,430 | 84.5% | +4.139 ms |
+| Plain GET | 72,076 | 18,471 | 74.4% | +0.825 ms |
+| GET with 5 parameters | 70,981 | 17,404 | 75.5% | +0.888 ms |
+| 4 KiB JSON POST | 28,599 | 8,106 | 71.7% | +1.474 ms |
+| 4 KiB Cookie | 41,536 | 11,614 | 72.0% | +1.127 ms |
 
-Both configurations read the request body and return a minimal response. INROWAF kept its detection rules and rate counters active, with higher rate limits in the temporary instance. These loopback measurements exclude TLS and upstream application time. Results depend on the workload. [Method and raw data](docs/testing.md#benchmark) · [Actions run](https://github.com/inrowhite/INROWAF/actions/runs/52456829402)
+Both configurations read the request body and return a minimal response. INROWAF kept its detection rules and rate counters active, with higher rate limits in the temporary instance. These loopback measurements exclude TLS and upstream application time. The long fields contain repeated ASCII characters. Other inputs can have different costs. [Before and after, method and raw data](docs/testing.md#benchmark) · [Actions run](https://github.com/inrowhite/INROWAF/actions/runs/52459765019)
 
 ## Quick start
 
