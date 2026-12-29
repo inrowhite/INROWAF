@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>数据看板 · NGINX WAF</title>
+<link rel="stylesheet" href="style.css?v=20261229-2">
+<script src="ui-utils.js?v=20261229-2" defer></script>
+<script src="app.js?v=20261229-2" defer></script>
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <svg width="36" height="40" viewBox="0 0 36 40" aria-hidden="true">
+        <path fill="#4ce1cf" d="M18 1 34 7v11c0 9-7 16-16 21C9 34 2 27 2 18V7Z"/>
+        <path fill="#17b9ad" d="M18 1 34 7v11c0 9-7 16-16 21Z"/>
+        <path fill="#122239" d="m8 13 5-2 9 10V9l5 2v16l-4 3-10-11v10l-5-5Z"/>
+      </svg>
+      <div><strong>NGINX WAF</strong><span>管理控制台</span></div>
+    </div>
+    <nav class="nav" aria-label="控制台">
+      <span class="nav-group">监控分析</span>
+      <button class="nav-item is-active" data-icon="grid" data-tab="dashboard" aria-current="page">数据看板</button>
+      <button class="nav-item" data-icon="log" data-tab="logs">攻击日志</button>
+      <span class="nav-group">防护管理</span>
+      <button class="nav-item" data-icon="shield" data-tab="rules">检测规则</button>
+      <button class="nav-item" data-icon="list" data-tab="lists">黑白名单</button>
+      <button class="nav-item" data-icon="ban" data-tab="banned">封禁列表</button>
+      <span class="nav-group">系统管理</span>
+      <button class="nav-item" data-icon="settings" data-tab="settings">基础配置</button>
+    </nav>
+    <div class="sidebar-foot">
+      <div data-icon="server">ngx-lua-waf</div>
+      <span id="conn-status" class="status" role="status">未连接</span>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <h1 id="page-title">数据看板</h1>
+      <span id="waf-mode" class="status" role="status" hidden></span>
+      <div class="topbar-actions">
+        <span id="dash-updated" class="muted"></span>
+        <button id="btn-refresh" class="btn" data-icon="refresh" type="button" title="刷新当前页面">刷新</button>
+        <button id="btn-theme" class="icon-btn" data-icon="moon" type="button" aria-label="切换深色模式" title="切换深色模式"></button>
+      </div>
+    </header>
+    <div id="banner" class="banner" tabindex="-1" role="status" hidden></div>
+
+    <section class="panel is-active" data-panel="dashboard" aria-label="数据看板">
+      <div class="toolbar dash-toolbar">
+        <div id="dash-window" class="seg" role="group" aria-label="统计时间范围">
+          <button type="button" data-window="1h" aria-pressed="false">1 小时</button>
+          <button type="button" data-window="24h" class="is-active" aria-pressed="true">24 小时</button>
+          <button type="button" data-window="7d" aria-pressed="false">7 天</button>
+          <button type="button" data-window="30d" aria-pressed="false">30 天</button>
+        </div>
+        <span id="dash-chart-meta" class="muted" data-icon="calendar"></span>
+        <label class="switch">
+          <input id="dash-auto" type="checkbox" checked>
+          <span class="switch-track"></span>自动刷新 · 30 秒
+        </label>
+      </div>
+      <div id="dash-message" role="status" class="banner" hidden></div>
+      <div id="dash-content" hidden>
+        <div id="dash-alert" class="alert" role="alert" hidden></div>
+        <div id="dash-kpis" class="kpis"></div>
+
+        <div class="dash-middle">
+          <div class="card collapsible trend-card" data-collapse="dash-trend">
+            <div class="card-head">
+              <h2>流量趋势</h2>
+              <div class="card-head-right">
+                <div id="chart-view" class="seg seg-sm" role="group" aria-label="趋势指标">
+                  <button type="button" data-view="requests" class="is-active" aria-pressed="true">请求量</button>
+                  <button type="button" data-view="blocked" aria-pressed="false">拦截量</button>
+                  <button type="button" data-view="rate" aria-pressed="false">拦截率</button>
+                </div>
+              </div>
+            </div>
+            <div id="dash-chart" class="chart"></div>
+            <div id="dash-chart-summary" class="chart-summary"></div>
+            <details class="chart-data">
+              <summary data-icon="table">趋势数据表</summary>
+              <div id="dash-chart-table" class="table-wrap"></div>
+            </details>
+          </div>
+          <div class="card collapsible health-card" data-collapse="dash-health">
+            <div class="card-head"><h2>运行概况</h2></div>
+            <div id="dash-health"></div>
+          </div>
+        </div>
+
+        <div class="analysis-head">
+          <h2>攻击分析</h2>
+          <div id="dash-totals"></div>
+          <button type="button" class="text-link" id="dash-logs" data-icon="arrow">查看日志</button>
+        </div>
+        <div class="cols">
+          <div class="card collapsible" data-collapse="dash-ips">
+            <div class="card-head"><h3 data-icon="globe">攻击来源 IP</h3></div>
+            <div id="dash-ips" class="rank"></div>
+          </div>
+          <div class="card collapsible" data-collapse="dash-rules">
+            <div class="card-head"><h3 data-icon="shield">命中规则</h3></div>
+            <div id="dash-rules" class="rank"></div>
+          </div>
+          <div class="card collapsible" data-collapse="dash-urls">
+            <div class="card-head"><h3 data-icon="link">请求路径</h3></div>
+            <div id="dash-urls" class="rank"></div>
+          </div>
+        </div>
+        <p id="dash-chart-note" class="hint"></p>
+      </div>
+    </section>
+
+    <!-- ---------------------------------------------------------- 基础配置 -->
+    <section class="panel" data-panel="settings">
+      <p class="panel-intro">保存到 <code>wafconf/settings.conf</code> 后，执行 <code>nginx -s reload</code> 覆盖默认配置。路径仅供查看。</p>
+      <div class="toolbar">
+        <input class="input" id="settings-filter" type="search" placeholder="搜索配置名称或参数" aria-label="搜索配置名称或参数">
+        <span class="muted" id="settings-count" role="status"></span>
+      </div>
+      <form id="form-settings" class="form" autocomplete="off"></form>
+      <div class="panel-actions">
+        <button id="btn-save-settings" class="btn btn-primary" data-icon="save" type="button" disabled>保存配置</button>
+        <span id="dirty-settings" class="dirty-indicator" hidden>有未保存修改</span>
+      </div>
+    </section>
+
+    <!-- ---------------------------------------------------------- 规则 -->
+    <section class="panel" data-panel="rules">
+      <p class="panel-intro">每行一条 PCRE 正则，忽略空行与 <code>#</code> 注释。四份文件一起校验，全部通过后保存，执行 <code>nginx -s reload</code> 生效。</p>
+      <div class="rules-workspace">
+        <div class="rules-editor-area">
+          <div class="rules-toolbar">
+            <div id="rule-tabs" class="file-tabs" role="tablist" aria-label="规则文件">
+              <button type="button" data-file="url" class="is-active" role="tab" aria-selected="true">URL</button>
+              <button type="button" data-file="args" role="tab" aria-selected="false">参数 / 正文</button>
+              <button type="button" data-file="cookie" role="tab" aria-selected="false">Cookie</button>
+              <button type="button" data-file="user-agent" role="tab" aria-selected="false">User-Agent</button>
+            </div>
+            <div class="rule-search">
+              <input id="rule-search" aria-label="按规则 ID 或关键字查找" class="input" type="search" placeholder="按规则 ID 或关键字查找">
+              <button id="btn-rule-search" data-icon="search" class="btn btn-ghost" type="button">查找</button>
+              <span id="rule-search-status" role="status" class="muted"></span>
+            </div>
+          </div>
+          <div id="form-rules" class="form"></div>
+        </div>
+
+        <aside class="rules-side">
+          <div class="card sim-card">
+            <div class="card-head">
+              <h2>规则模拟器</h2>
+            </div>
+            <p class="hint">仅匹配当前生效的单个字段。未重载的修改不参与测试，结果不代表完整请求的处置。</p>
+            <div class="sim-controls">
+              <select id="sim-field" aria-label="模拟字段" class="input input-select">
+                <option value="url">URL</option>
+                <option value="args">参数 / 正文</option>
+                <option value="cookie">Cookie</option>
+                <option value="user-agent">User-Agent</option>
+                <option value="host">Host / 域名白名单</option>
+              </select>
+              <textarea id="sim-subject" class="input" rows="4" aria-label="待测内容" placeholder="粘贴待测内容，最多 8192 字节" spellcheck="false"></textarea>
+              <button id="btn-simulate" class="btn btn-primary" data-icon="play" type="button">运行测试</button>
+            </div>
+            <div id="sim-result" role="status" class="sim-result"></div>
+          </div>
+        </aside>
+      </div>
+
+      <div class="panel-actions">
+        <button id="btn-save-rules" data-icon="save" disabled class="btn btn-primary" type="button">保存规则</button>
+        <span id="dirty-rules" class="dirty-indicator" hidden>有未保存修改</span>
+      </div>
+    </section>
+
+    <!-- ---------------------------------------------------------- 名单 -->
+    <section class="panel" data-panel="lists">
+      <p class="panel-intro">每行一条。精确 IP 和域名白名单优先于黑名单，IP 网段白名单优先级最低。保存后执行 <code>nginx -s reload</code> 生效。请在封禁列表管理本地黑名单。</p>
+      <div id="form-lists" class="form"></div>
+      <div class="panel-actions">
+        <button id="btn-save-lists" class="btn btn-primary" data-icon="save" type="button" disabled>保存名单</button>
+        <span id="dirty-lists" class="dirty-indicator" hidden>有未保存修改</span>
+      </div>
+    </section>
+
+    <section class="panel" data-panel="banned">
+      <div class="card ban-create">
+        <h2>手动封禁</h2>
+        <div class="toolbar">
+          <input id="banned-new" class="input" type="text" placeholder="单个 IP、a-b 区间或 x/y 网段" aria-label="要封禁的 IP、区间或网段">
+          <select id="ban-ttl" class="input" aria-label="封禁时长">
+            <option value="">永久</option>
+            <option value="3600">1 小时</option>
+            <option value="86400">1 天</option>
+            <option value="604800">7 天</option>
+          </select>
+          <button id="btn-add-ban" class="btn btn-danger" data-icon="ban" type="button">封禁</button>
+        </div>
+      </div>
+      <div class="toolbar">
+        <input id="banned-filter" class="input" type="search" placeholder="过滤 IP、原因或场景" aria-label="过滤 IP、原因或场景">
+        <span id="banned-count" class="muted" role="status"></span>
+      </div>
+      <div id="banned-table" class="table-wrap"></div>
+      <p class="hint">列表包含文件与共享内存中的本地封禁。解封立即生效，同时清理本地黑名单和攻击计数。</p>
+    </section>
+
+    <section class="panel" data-panel="logs">
+      <div class="toolbar">
+        <input id="log-filter" class="input" type="search" placeholder="搜索 IP、路径或规则关键字" aria-label="搜索 IP、路径或规则关键字">
+        <select id="log-limit" class="input" aria-label="返回日志条数">
+          <option value="100">最近 100 条</option>
+          <option value="300" selected>最近 300 条</option>
+          <option value="1000">最近 1000 条</option>
+        </select>
+        <button id="btn-log-search" class="btn btn-primary" data-icon="search" type="button">查询</button>
+        <span id="log-meta" class="muted" role="status"></span>
+      </div>
+      <div id="log-view" class="log-view"></div>
+      <p class="hint">检索 attack.log 末尾 2 MiB，最新事件在前。请求路径不含查询参数。点击事件展开详情，点击 IP 或分类标签过滤日志。</p>
+    </section>
+  </main>
+</div>
+<div id="toast" class="toast" role="status" hidden></div>
+</body>
+</html>

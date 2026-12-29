@@ -1,0 +1,29 @@
+[Unit]
+Description=nginxwaf log monitor (observation mode)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=waf-monitor
+Group=waf-monitor
+UMask=0027
+NoNewPrivileges=true
+WorkingDirectory=/opt/ngx-lua-waf
+Environment=PYTHONUNBUFFERED=1
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ExecStart=/usr/bin/python3 /opt/ngx-lua-waf/deploy/redteam-monitor.py \
+    --no-ban \
+    --interval 30 \
+    --scenarios /opt/ngx-lua-waf/deploy/scenarios.json \
+    --logdir /var/log/nginx/waf \
+    --access /var/log/nginx/access.log \
+    --rule-dir /etc/nginx/conf/waf/wafconf \
+    --report-dir /var/log/nginx/waf/redteam \
+    --admin-url http://127.0.0.1/waf-admin/api \
+    --status-url http://127.0.0.1/waf-status
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

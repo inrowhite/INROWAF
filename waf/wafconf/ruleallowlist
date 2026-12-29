@@ -1,0 +1,6 @@
+# 规则级例外，每行：规则ID|检测字段|路径
+# 规则 ID 通过管理台「规则模拟器」获取；修改规则文本会生成新 ID。
+# 检测字段：url、args、cookie、user-agent、header、post-body，* 表示全部。
+# 路径不含查询串；/api/search 精确匹配，/api/* 前缀匹配，* 匹配全部路径。
+# 例：0123456789abcdef|args|/api/search
+# 保存后需 nginx -s reload；非法行不会生效。

@@ -1,0 +1,35 @@
+[Unit]
+Description=nginx (ngx-lua-waf)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=forking
+PIDFile=/run/nginx.pid
+
+# 敏感配置走环境变量/文件，不要写进 config.lua
+# Environment=WAF_REDIS_HOST=redis.example.invalid
+# Environment=WAF_REDIS_PORT=6379
+# Environment=WAF_REDIS_PASSWORD_FILE=/etc/nginx/conf/waf/redis.pass
+# 启用 TLS 前在 nginx.conf 中配置 lua_ssl_trusted_certificate
+# Environment=WAF_REDIS_TLS=on
+# Environment=WAF_REDIS_TLS_VERIFY=on
+# Environment=WAF_REDIS_SERVER_NAME=redis.example.invalid
+
+ExecStartPre=/usr/sbin/nginx -t
+ExecStart=/usr/sbin/nginx
+ExecReload=/usr/sbin/nginx -s reload
+ExecStop=/usr/sbin/nginx -s quit
+Restart=on-failure
+RestartSec=3
+
+# 基本加固；按实际运行用户/目录调整
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+# ProtectSystem=full 会把 /etc 挂成只读；管理 API 和黑名单维护需要写 wafconf。
+ReadWritePaths=/etc/nginx/conf/waf/wafconf
+
+[Install]
+WantedBy=multi-user.target

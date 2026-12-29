@@ -1,0 +1,29 @@
+# URL 检测规则（匹配 $request_uri，包含查询串）
+# 每行一条 PCRE，空行与 # 开头的行会被忽略；反斜杠只写一层。
+# 注意：带查询串时也要能命中，所以扩展名类规则用 ([?/]|$) 收尾，不要只写 $。
+
+# ---- 原始规则 ----
+\.(svn|htaccess|bash_history|git|DS_Store)([?/]|$)
+\.(bak|inc|old|mdb|sql|backup|java|class|swp|tar|gz|zip)([?/]|$)
+(vhost|bbs|host|wwwroot|www|site|root|hytop|flashfxp).*\.rar
+java\.lang
+/(attachments|upimg|images|css|uploadfiles|html|uploads|templets|static|template|data|inc|forumdata|upload|includes|cache|avatar)/[\w.\-]+\.(php\d?|jspx?|jspf|phtml|phar)
+
+# ---- 敏感文件 / 凭据 ----
+/\.env(\.[\w.-]+)?([?/]|$)
+/\.(aws|docker|npmrc|dockercfg|htpasswd)([?/]|$)
+/(id_rsa|id_dsa|\.aws/credentials|\.docker/config\.json)([?/]|$)
+
+# ---- 管理 / 调试端点 ----
+/(actuator|druid|swagger-ui|v2/api-docs|v3/api-docs|server-status|server-info|jmx-console|web-console|invoker/(EJB|JMX))([?/]|$)
+/(debug|waf-config|wafapi|nginx_status)([?/]|$)
+/phpinfo\.php
+
+# ---- 注入特征出现在路径中 ----
+(jndi:|class\.module\.classLoader)
+
+# ---- 非法 / 超长编码（overlong UTF-8）----
+# %c0/%c1 在 UTF-8 里永远是非法首字节；%e0%8x、%f0%8x 属超长编码。
+# 同时覆盖 $request_uri 的百分号形态和 decode_chain 解码后的原始字节形态，
+# 防止 %c0%a1ctuator 这类写法让 /actuator 规则失效（后端可能把 overlong 解成 'a'）。
+%(c0|c1)%|%e0%8|%f0%8|[\xc0-\xc1]|\xe0[\x80-\x9f]|\xf0[\x80-\x8f]

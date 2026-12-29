@@ -1,0 +1,33 @@
+# Cookie 检测规则
+# 每行一条 PCRE，空行与 # 开头的行会被忽略。
+
+# ---- 原始规则 ----
+\.\./
+\:\$
+\$\{
+select.+(from|limit)
+(?:(union(.*?)select))
+\bhaving\b\s*[(\d]
+sleep\((\s*)(\d*)(\s*)\)
+(?:etc\/\W*passwd)
+group\s+by.+\(
+(?:define|eval|file_get_contents|include|require|require_once|shell_exec|phpinfo|system|passthru|preg_\w+|execute|echo|print|print_r|var_dump|(fp)open|showmodaldialog)\(
+java\.lang
+# XSS：与 wafconf/args 同步。注释体不含 * 与 / 且长度、迭代次数都有界，
+# 原因见 wafconf/args 中的说明（避免 PCRE 限制触发后整条规则 fail-open）。
+\b(?:alert|confirm|prompt)[\s/*]*(?:/\*[^*/]{0,500}\*/[\s/*]*){0,64}\(
+<(?:svg|math|details)(?:[\s/>])
+\bon(?:error|load|click|toggle|animationstart|animationend|transitionend|mouseover|focus)\s*=
+
+# ---- SQL 注入补充 ----
+(\b(or|and)\b\s+['"]?\d+['"]?\s*=\s*['"]?\d+|['"]\s*(or|and)\s+['"]?\w+['"]?\s*=\s*['"]?\w+)
+['"]\s*(--|#|/\*)
+;\s*(select|insert|update|delete|drop|alter|create|exec|execute|declare)\b
+\b(waitfor\s+delay|pg_sleep|benchmark)\s*[('"]
+
+# ---- SSTI / Spring4Shell / Log4Shell / 反序列化 / wrapper / CRLF ----
+(\{\{[^{}]{1,120}\}\}|\{%[^{}]{1,120}%\}|<%=[^%]{1,120}%>)
+(class\.module\.classLoader|jndi:(ldap|rmi|dns|iiop))
+(rO0AB|O:\d+:"|a:\d+:\{)
+\b(php|phar|expect|zip)://
+(%0d%0a|%0a|%0d)\s*(set-cookie|location|content-type|content-length|http/)

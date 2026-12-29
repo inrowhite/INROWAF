@@ -1,0 +1,51 @@
+name: WAF regression
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: waf-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  offline:
+    name: Lua, console and browser
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Run offline checks
+        run: |
+          npm ci --prefix tests --ignore-scripts --no-fund --no-audit
+          node tests/run.js
+          node --test tests/admin-ui.test.js
+          node tests/admin-browser.js
+
+  engine:
+    name: OpenResty, Redis and administration
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Check configuration, LuaJIT, Python and HTTP behavior
+        run: |
+          docker run --rm --entrypoint /bin/sh \
+            -v "$GITHUB_WORKSPACE:/src:ro" -w /src \
+            openresty/openresty:1.25.3.2-alpine@sha256:1373cf686cc27371476c3879e2e1fa089f2171887ed0e9d4bf3dc72e3d18bb93 \
+            -ec '
+              apk add --no-cache python3 openssl redis su-exec
+              export PYTHONDONTWRITEBYTECODE=1
+              export WAF_TEST_LOCK=/tmp/waf-ci.lock
+              su-exec nobody /usr/local/openresty/luajit/bin/luajit tests/run.lua
+              su-exec nobody sh tests/ci-run.sh
+              su-exec nobody python3 tests/redis_ci.py
+            '

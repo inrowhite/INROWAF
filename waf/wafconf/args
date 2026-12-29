@@ -1,0 +1,56 @@
+# 参数检测规则（查询串与 POST 正文共用）
+# 每行一条 PCRE，空行与 # 开头的行会被忽略；反斜杠只写一层。
+# 说明：WAF 统一用 "ijso" 编译（忽略大小写、JIT、. 匹配换行），这里不重复写 (?i)。
+
+# ---- 原始规则 ----
+\.\./
+\:\$
+\$\{
+select.+(from|limit)
+(?:(union(.*?)select))
+\bhaving\b\s*[(\d]
+sleep\((\s*)(\d*)(\s*)\)
+(?:(?:current_)user|database|schema|connection_id)\s*\(
+(?:etc\/\W*passwd)
+group\s+by.+\(
+(?:define|eval|file_get_contents|include|require|require_once|shell_exec|phpinfo|system|passthru|preg_\w+|execute|echo|print|print_r|var_dump|(fp)open|showmodaldialog)\(
+java\.lang
+\<(iframe|script|body|img|layer|div|meta|style|base|object|input)
+
+# ---- XSS：允许空白与带内容注释的函数调用、SVG/MathML 与常见事件属性 ----
+# 限制注释长度与重复次数，避免回溯过多。修改后请核对规则编译和运行错误计数。
+\b(?:alert|confirm|prompt)[\s/*]*(?:/\*[^*/]{0,500}\*/[\s/*]*){0,64}\(
+<(?:svg|math|details)(?:[\s/>])
+\bon(?:error|load|click|toggle|animationstart|animationend|transitionend|mouseover|focus)\s*=
+
+# ---- SQL 注入补充：布尔盲注 / 注释截断 / 堆叠查询 / 时间盲注 ----
+(\b(or|and)\b\s+['"]?\d+['"]?\s*=\s*['"]?\d+|['"]\s*(or|and)\s+['"]?\w+['"]?\s*=\s*['"]?\w+)
+['"]\s*(--|#|/\*)
+;\s*(select|insert|update|delete|drop|alter|create|exec|execute|declare)\b
+\b(waitfor\s+delay|pg_sleep|benchmark)\s*[('"]
+
+# ---- 模板注入（SSTI）/ Spring4Shell / Log4Shell ----
+(\{\{[^{}]{1,120}\}\}|\{%[^{}]{1,120}%\}|<%=[^%]{1,120}%>)
+(class\.module\.classLoader|jndi:(ldap|rmi|dns|iiop))
+
+# ---- Java / PHP 反序列化特征 ----
+(rO0AB|O:\d+:"|a:\d+:\{)
+
+# ---- 本地文件包含 / 危险 wrapper ----
+\b(php|phar|expect|zip)://
+
+# ---- CRLF / 响应头注入 ----
+(%0d%0a|%0a|%0d)\s*(set-cookie|location|content-type|content-length|http/)
+
+# ---- 反斜杠路径穿越 / Windows 敏感文件 ----
+\.\.[\\/]
+(win\.ini|boot\.ini)
+
+# ---- 命令注入 / 命令替换 ----
+(;|\||&&|\|\|)\s*(cat|ls|id|whoami|uname|pwd|wget|curl|nc|bash|sh|chmod|rm)\b
+`\s*(cat|ls|id|whoami|uname|wget|curl|nc|bash|sh|rm)\b[^`]*`
+
+# ---- 非法 / 超长编码（overlong UTF-8）----
+# 与 url 规则保持一致：%c0/%c1 是非法首字节，%e0%8x、%f0%8x 是超长编码。
+# 覆盖查询串原文、解码后的原始字节，以及 POST 正文（body 复用 args 规则集）。
+%(c0|c1)%|%e0%8|%f0%8|[\xc0-\xc1]|\xe0[\x80-\x9f]|\xf0[\x80-\x8f]

@@ -1,0 +1,6 @@
+# User-Agent 检测规则
+# 每行一条 PCRE，空行与 # 开头的行会被忽略。
+# 只放常见自动化扫描器/漏洞利用工具特征；不要把 python-requests、curl 这类
+# 通用客户端整体拉黑，否则正常运维脚本、监控探活会被误杀。
+
+(HTTrack|Nikto|nmap|masscan|zmap|zgrab|dirbuster|gobuster|feroxbuster|dirsearch|wfuzz|ffuf|nuclei|httpx|whatweb|wafw00f|wpscan|joomscan|droopescan|acunetix|nessus|openvas|appscan|netsparker|w3af|arachni|commix|havij|pangolin|hydra|medusa|patator|xray|vulmap|afrog|libwww|PycURL|sqlmap|sqln|z-grab|grabber|harvest|paros|webinspect|zaproxy|zmeu|httperf|bench| SF/)

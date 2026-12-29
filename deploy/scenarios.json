@@ -1,0 +1,35 @@
+{
+  "repeat_attack": {
+    "enabled": true,
+    "within_seconds": 300,
+    "blocked_requests": 10,
+    "action": "ban",
+    "ban_seconds": 600
+  },
+  "path_scan": {
+    "enabled": true,
+    "within_seconds": 120,
+    "different_sensitive_paths": 8,
+    "paths": [
+      "/.git",
+      "/.env",
+      "/actuator",
+      "/debug",
+      "/waf-config",
+      "/wafapi",
+      "/nginx_status",
+      "/server-status",
+      "/phpinfo.php"
+    ],
+    "action": "ban",
+    "ban_seconds": 600
+  },
+  "repeat_offender": {
+    "enabled": true,
+    "within_seconds": 86400,
+    "previous_bans": 1,
+    "new_blocked_requests": 1,
+    "action": "ban",
+    "ban_seconds": 3600
+  }
+}
