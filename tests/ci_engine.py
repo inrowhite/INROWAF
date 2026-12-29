@@ -95,7 +95,8 @@ def get_status(port):
 
 
 @contextmanager
-def instance(settings="", source=ROOT, stats=True, redis_port=None, redis_key=None, redis_secret=None):
+def instance(settings="", source=ROOT, stats=True, redis_port=None, redis_key=None, redis_secret=None,
+             *, configure=None, probe=get_status):
     parent = os.environ.get("CI_PREFIX")
     if parent:
         Path(parent).mkdir(parents=True, exist_ok=True)
@@ -106,6 +107,8 @@ def instance(settings="", source=ROOT, stats=True, redis_port=None, redis_key=No
         port = int(os.getenv("WAF_TEST_PORT") or free_port())
         password = secrets.token_hex(24)
         prepare(folder, port, password, settings, source, stats, redis_port is not None)
+        if configure is not None:
+            configure(folder)
         cmd = [str(NGINX), "-p", folder.as_posix() + "/", "-c", "nginx.conf"]
         env = {k: v for k, v in os.environ.items() if not k.startswith("WAF_")}
         if redis_port is not None:
@@ -120,7 +123,7 @@ def instance(settings="", source=ROOT, stats=True, redis_port=None, redis_key=No
                     raise RuntimeError("OpenResty exited during startup")
                 if (folder / "nginx.pid").is_file():
                     try:
-                        get_status(port)
+                        probe(port)
                         break
                     except (OSError, http.client.HTTPException):
                         pass
