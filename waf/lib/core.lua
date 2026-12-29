@@ -42,33 +42,14 @@ local degraded_reason = nil
 
 
 ------------------------------------------------------------------------
--- 请求上下文缓存（每个请求只读一次 ngx.var）
+-- 规则例外
 ------------------------------------------------------------------------
 
-local function reqctx(ctx)
-    local c = ctx.waf_req
-    if not c then
-        c = {
-            uri = ngx.var.request_uri or "",
-            path = ngx.var.uri or "",
-            args = ngx.var.args,
-            -- 注意：白名单必须用 $server_name（nginx 匹配到的 server 块），
-            -- 不能用 $host —— $host 来自 Host 头，可被伪造后绕过全部检测。
-            host = ngx.var.server_name or "",
-            ua = ngx.var.http_user_agent,
-            cookie = ngx.var.http_cookie,
-        }
-        ctx.waf_req = c
-    end
-    return c
-end
-
-
--- 字段集合固定。回调只保留字段名，在真正命中规则后读取当前请求的路径。
+-- 只在配置了例外时保存规范化路径，命中后再按 ID、字段和路径判断。
 local policy_checks = {}
 for _, field in ipairs({"url", "args", "cookie", "user-agent", "header", "post-body"}) do
     policy_checks[field] = function(_, rule_id)
-        return policy.allows(rule_policy, rule_id, field, reqctx(ngx.ctx).path)
+        return policy.allows(rule_policy, rule_id, field, ngx.ctx.waf_path or ngx.var.uri or "")
     end
 end
 
@@ -106,12 +87,19 @@ local function dict_incr(dict, key, ttl)
 end
 
 
+-- 每个 worker 只复用两个窗口的键后缀。时间前进或回拨均重建，不保存 IP、URL 或计数。
+local url_keys, ip_keys = {}, {}
+
+
 --- 滑动窗口近似计数：当前窗口全量 + 上一窗口按剩余比例折算。
 -- 固定窗口在边界处会允许接近 2 倍阈值，这里把上一窗口的尾部分量算进来。
-local function sliding_count(dict, key, window, now)
+local function sliding_count(dict, key, window, now, keys)
     local slot = math.floor(now / window)
-    local cur = dict_incr(dict, key .. ":" .. slot, window * 2)
-    local prev = dict:get(key .. ":" .. (slot - 1)) or 0
+    if keys.slot ~= slot then
+        keys.current, keys.previous, keys.slot = ":" .. slot, ":" .. (slot - 1), slot
+    end
+    local cur = dict_incr(dict, key .. keys.current, window * 2)
+    local prev = dict:get(key .. keys.previous) or 0
     local frac = (now - slot * window) / window
     return cur + prev * (1 - frac)
 end
@@ -225,13 +213,14 @@ _M.block = block
 ------------------------------------------------------------------------
 
 --- 白/黑名单。返回 true 表示已由名单裁决，无需继续检测。
-local function check_lists(ctx, ip, ip_int)
+local function check_lists(ip, ip_int)
     if ip_white_exact and ipmod.matcher_match(ip_white_exact, ip, ip_int) then
         return true
     end
 
     if host_white and host_white.total > 0 then
-        local hit = rules.match(host_white, reqctx(ctx).host)
+        -- 必须使用 Nginx 匹配到的 $server_name，不能信任请求提供的 $host。
+        local hit = rules.match(host_white, ngx.var.server_name or "")
         if hit then
             return true
         end
@@ -239,7 +228,7 @@ local function check_lists(ctx, ip, ip_int)
 
     local blocked, source, entry = blacklist.lookup(ip, ip_int)
     if blocked then
-        block(ip, "BLACK", reqctx(ctx).uri, source .. " blacklist " .. tostring(entry))
+        block(ip, "BLACK", ngx.var.request_uri or "", source .. " blacklist " .. tostring(entry))
         return true
     end
 
@@ -251,21 +240,20 @@ local function check_lists(ctx, ip, ip_int)
 end
 
 
-local function check_scanners(ctx)
+local function check_scanners()
     if ngx.var.http_acunetix_aspect or ngx.var.http_x_scan_memo then
-        block(nil, "SCAN", reqctx(ctx).uri, "scanner header", cfg.scanner_status)
+        block(nil, "SCAN", ngx.var.request_uri or "", "scanner header", cfg.scanner_status)
         return true
     end
     return false
 end
 
 
-local function check_cc(ip, req)
+local function check_cc(ip, uri)
     if not opts.cc then
         return false
     end
 
-    local uri = req.uri
     if not uri or uri == "" then
         return false
     end
@@ -276,13 +264,13 @@ local function check_cc(ip, req)
     -- 在 10M 的共享字典里很快吃光内存并触发 forcible eviction。
     local token = "u:" .. ip .. ":" .. ngx.crc32_long(uri)
 
-    local n = sliding_count(urllimit, token, opts.cc_url_seconds, now)
+    local n = sliding_count(urllimit, token, opts.cc_url_seconds, now, url_keys)
     if n and n > opts.cc_url_count then
         block(ip, "CCDeny", uri, "urlCCDeny", cfg.cc_status)
         return true
     end
 
-    n = sliding_count(iplimit, "i:" .. ip, opts.cc_ip_seconds, now)
+    n = sliding_count(iplimit, "i:" .. ip, opts.cc_ip_seconds, now, ip_keys)
     if n and n > opts.cc_ip_count then
         block(ip, "CCDeny", uri, "ipCCDeny", cfg.cc_status)
         return true
@@ -292,15 +280,16 @@ local function check_cc(ip, req)
 end
 
 
-local function match_header_value(value, field)
-    local hit, rule = match_rules(field, args_rules, value)
-    if hit then
-        return true, rule
+-- 始终先检查原文。普通字段只有含 % 才能产生变体，表单还须处理 +。
+local function match_field(field, obj, value, form)
+    local hit, rule = match_rules(field, obj, value)
+    if hit or not util.has_variants(value, form) then
+        return hit, rule
     end
 
-    local chain = util.decode_chain(value, 8)
+    local chain = form and util.form_decode_chain(value, 8) or util.decode_chain(value, 8)
     for i = 1, #chain do
-        hit, rule = match_rules(field, args_rules, chain[i])
+        hit, rule = match_rules(field, obj, chain[i])
         if hit then
             return true, rule
         end
@@ -309,22 +298,22 @@ local function match_header_value(value, field)
 end
 
 
-local function check_ua(req)
-    local ua = req.ua
+local function check_ua(uri)
+    local ua = ngx.var.http_user_agent
     if not ua or ua == "" then
         return false
     end
 
     local hit, rule = match_rules("user-agent", ua_rules, ua)
     if hit then
-        block(nil, "UA", req.uri, rule)
+        block(nil, "UA", uri, rule)
         return true
     end
 
     if opts.header then
-        hit, rule = match_header_value(ua, "user-agent")
+        hit, rule = match_field("user-agent", args_rules, ua)
         if hit then
-            block(nil, "UA", req.uri, rule)
+            block(nil, "UA", uri, rule)
             return true
         end
     end
@@ -343,7 +332,7 @@ local HEADER_FIELDS = {
     { var = "http_x_real_ip", name = "X-Real-IP" },
 }
 
-local function check_headers(req)
+local function check_headers(uri)
     if not opts.header then
         return false
     end
@@ -352,10 +341,10 @@ local function check_headers(req)
         local field = HEADER_FIELDS[i]
         local value = ngx.var[field.var]
         if value and value ~= "" then
-            local hit, rule = match_header_value(value, "header")
+            local hit, rule = match_field("header", args_rules, value)
             if hit then
                 -- 日志只写头名称与规则，避免泄漏 X-Api-Key 等敏感头值。
-                block(nil, "HEADER", req.uri, "header " .. field.name .. ": " .. rule)
+                block(nil, "HEADER", uri, "header " .. field.name .. ": " .. rule)
                 return true
             end
         end
@@ -364,96 +353,64 @@ local function check_headers(req)
 end
 
 
-local function check_url(req)
+local function check_url(uri)
     if not opts.url_deny then
         return false
     end
 
-    local uri = req.uri
-    local hit, rule = match_rules("url", url_rules, uri)
+    local hit, rule = match_field("url", url_rules, uri)
     if hit then
         block(nil, "GET", uri, rule)
         return true
     end
-
-    -- 多重 URL 编码（%252e%252e%252f）不能只解一次
-    local chain = util.decode_chain(uri, 8)
-    for i = 1, #chain do
-        hit, rule = match_rules("url", url_rules, chain[i])
-        if hit then
-            block(nil, "GET", uri, rule)
-            return true
-        end
-    end
-
     return false
 end
 
 
-local function check_args(req)
-    local qs = req.args
+local function check_args(uri)
+    local qs = ngx.var.args
     if not qs or qs == "" then
         return false
     end
 
     -- 整段 query string 只跑一次合并正则，替代旧版 规则数 x 参数数 次
     -- ngx.re.match + 每次都 unescape 的写法。
-    local hit, rule = match_rules("args", args_rules, qs)
+    local hit, rule = match_field("args", args_rules, qs, true)
     if hit then
-        block(nil, "GET", req.uri, rule)
+        block(nil, "GET", uri, rule)
         return true
     end
-
-    local chain = util.form_decode_chain(qs, 8)
-    for i = 1, #chain do
-        hit, rule = match_rules("args", args_rules, chain[i])
-        if hit then
-            block(nil, "GET", req.uri, rule)
-            return true
-        end
-    end
-
     return false
 end
 
 
-local function check_cookie(req)
+local function check_cookie(uri)
     if not opts.cookie then
         return false
     end
 
-    local ck = req.cookie
+    local ck = ngx.var.http_cookie
     if not ck or ck == "" then
         return false
     end
 
-    local hit, rule = match_rules("cookie", cookie_rules, ck)
+    local hit, rule = match_field("cookie", cookie_rules, ck)
     if hit then
-        block(nil, "Cookie", req.uri, rule)
+        block(nil, "Cookie", uri, rule)
         return true
     end
-
-    local chain = util.decode_chain(ck, 8)
-    for i = 1, #chain do
-        hit, rule = match_rules("cookie", cookie_rules, chain[i])
-        if hit then
-            block(nil, "Cookie", req.uri, rule)
-            return true
-        end
-    end
-
     return false
 end
 
 
-local function check_body(req)
+local function check_body(uri)
     if not opts.post then
         return false
     end
 
     local hit, rule, kind = body.check()
     if hit then
-        block(nil, ngx.req.get_method(), req.uri, (kind or "post") .. ": " .. rule)
+        block(nil, ngx.req.get_method(), uri, (kind or "post") .. ": " .. rule)
         return true
     end
 
@@ -486,32 +443,37 @@ local function inspect()
         statsmod.hit()
     end
 
-    if check_lists(ctx, ip, ip_int) then
+    if check_lists(ip, ip_int) then
         return
     end
-    if check_scanners(ctx) then
+    if check_scanners() then
         return
     end
-    local req = reqctx(ctx)
-    if check_cc(ip, req) then
+    -- request_uri 保留原始查询串，供 CC、URL 检测和日志共用。
+    -- 其余值在对应检查中只读一次，不为每个请求新建字段表。
+    local uri = ngx.var.request_uri or ""
+    if rule_policy.total > 0 then
+        ctx.waf_path = ngx.var.uri or ""
+    end
+    if check_cc(ip, uri) then
         return
     end
-    if check_ua(req) then
+    if check_ua(uri) then
         return
     end
-    if check_headers(req) then
+    if check_headers(uri) then
         return
     end
-    if check_url(req) then
+    if check_url(uri) then
         return
     end
-    if check_args(req) then
+    if check_args(uri) then
         return
     end
-    if check_cookie(req) then
+    if check_cookie(uri) then
         return
     end
-    check_body(req)
+    check_body(uri)
 end
 
 

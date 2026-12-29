@@ -114,11 +114,19 @@ function _M.since()
 end
 
 
+-- 仅复用当前桶的键。每次请求仍立即在共享字典中自增。
+local hit_slot, hit_key
+
+
 function _M.hit()
     if not enabled then
         return
     end
-    bump("t:" .. slot_of(ngx.now()))
+    local slot = slot_of(ngx.now())
+    if hit_slot ~= slot then
+        hit_key, hit_slot = "t:" .. slot, slot
+    end
+    bump(hit_key)
 end
 
 

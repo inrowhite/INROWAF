@@ -363,14 +363,19 @@ function _M.parse_rate(rate, default_count, default_seconds)
 end
 
 
+-- 与 decode_chain 和 form_decode_chain 的首轮条件保持一致。
+-- 调用者已检查原文，没有变体时无需分配空数组。
+function _M.has_variants(s, form)
+    return type(s) == "string" and (string_find(s, "%", 1, true) ~= nil
+        or (form == true and string_find(s, "+", 1, true) ~= nil))
+end
+
+
 --- 是否可能出现"解码后才不同"的变体：URL/form 解码只在出现 % 或 + 时
 --- 才改变原文（%XX 还原、+ 变空格）。没有这两个字符时，解码链的每一环
 --- 都和原文一致，原文匹配过就不必再匹配解码链。
 function _M.needs_decode(s)
-    if type(s) ~= "string" or s == "" then
-        return false
-    end
-    return s:find("%", 1, true) ~= nil or s:find("+", 1, true) ~= nil
+    return _M.has_variants(s, true)
 end
 
 

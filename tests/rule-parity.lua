@@ -59,5 +59,87 @@ for _, name in ipairs({"args", "cookie"}) do
     local extended = rules.compile(lines, name)
     assert(not extended.filter and compare(extended, padding .. "local_label_123"))
 end
+-- 短字段的必要条件单独验证。借助短哨兵模式启用短筛，避免重复大模式
+-- 超出合并正则的编译上限。测试时另行确认哨兵的必要片段没有掩盖分支。
+local short = {}
+for _, sample in ipairs(samples) do short[#short + 1] = sample end
+for word in ("user current_user database schema connection_id define eval file_get_contents "
+        .. "include require require_once shell_exec phpinfo system passthru preg_match "
+        .. "execute echo print print_r var_dump fpopen showmodaldialog"):gmatch("%S+") do
+    short[#short + 1] = word .. "("
+end
+for word in ("select insert update delete drop alter create exec execute declare"):gmatch("%S+") do
+    short[#short + 1] = ";\t" .. word
+end
+for _, word in ipairs({"php", "phar", "expect", "zip"}) do
+    short[#short + 1] = word .. [[://]]
+end
+for _, sep in ipairs({"", " ", "\t", "\n", "\v", "\f", "\r", "\t \r\n"}) do
+    for word in ("cat ls id whoami uname pwd wget curl nc bash sh chmod rm"):gmatch("%S+") do
+        short[#short + 1] = ";" .. sep .. word
+    end
+    if sep ~= "" then
+        for _, word in ipairs({"or", "and"}) do
+            short[#short + 1] = word .. sep .. "1=1"
+            short[#short + 1] = "'" .. word .. sep .. "x=y"
+        end
+    end
+end
+
+local function check_short(one, all, sample)
+    local upper = sample:upper()
+    local tail = string.rep("f", 254 - #sample)
+    for _, text in ipairs({sample, upper .. " " .. tail, tail .. " " .. upper}) do
+        assert(compare(one, text))
+        assert(compare(all, text))
+        assert(not compare(one, text, function() return true end))
+        compare(all, text, function(_, id) return id == one.ids[1] end)
+    end
+end
+
+for _, name in ipairs({"args", "cookie"}) do
+    local lines = rules.load(conf.RulePath, name)
+    local all = rules.compile(lines, name)
+    assert(all.filter.short)
+    for i, pattern in ipairs(lines) do
+        local sentinel, fragment = [[java\.lang]], "a.la"
+        if pattern == sentinel then sentinel, fragment = [[\$\{]], "$" end
+        local isolated = {pattern}
+        for j = 2, 16 do isolated[j] = sentinel end
+        local one = rules.compile(isolated, name)
+        assert(one.joined and one.filter.short and #one.rejected == 0, name .. " " .. i)
+        local covered = false
+        for _, sample in ipairs(short) do
+            if ngx.re.find(sample, pattern, "ijso") then
+                assert(not sample:lower():find(fragment, 1, true))
+                check_short(one, all, sample)
+                covered = true
+            end
+        end
+        assert(covered, name .. " needs a short fixture for rule " .. i)
+    end
+    lines[#lines + 1] = "custom_[a-z]+"
+    local custom = rules.compile(lines, name)
+    assert(not custom.filter and compare(custom, "custom_label"))
+end
+
+local ua = rules.compile(rules.load(conf.RulePath, "user-agent"), "user-agent")
+assert(ua.joined and ua.filter.short and ua.total == 1)
+for branch in ua.list[1]:gmatch("[^()|]+") do
+    check_short(ua, ua, branch)
+    assert(compare(ua, branch:lower()))
+end
+local custom = rules.compile({ua.list[1], "other_client"}, "user-agent")
+assert(not custom.filter and compare(custom, "other_client"))
+
+for _, name in ipairs({"args", "cookie", "user-agent"}) do
+    local all = rules.compile(rules.load(conf.RulePath, name), name)
+    for _, sample in ipairs({"mobile", "selectable", "中文", "\0", "αβ", "\255", "id=3; lang=en"}) do
+        for _, size in ipairs({1, 2, 3, 4, 8, 31, 127, 254, 255, 256, 257}) do
+            compare(all, string.rep(sample, math.ceil(size / #sample)):sub(1, size))
+        end
+    end
+end
+
 assert(rules.stats().runtime_errors == 0)
 ngx.say("OK ", checks)

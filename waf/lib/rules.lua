@@ -1,7 +1,7 @@
 -- lib/rules.lua
 -- 正则规则加载与编译。
 --
--- 长字段先做必要条件检查。其他情况使用原始合并正则，命中时再逐条归因。
+-- 经过核对的规则组先做必要条件检查。其他情况使用原始合并正则，命中时再逐条归因。
 -- 规则原文、顺序、ID、例外回调和逐条兜底都由原始规则集决定。
 
 local util = require "lib.util"
@@ -15,11 +15,22 @@ local runtime_errors = 0
 local last_error_log_at = -1e20
 
 
--- 长字段先排除确定不匹配的情形。只接受逐条核对过的完整 PCRE 原文，
+-- 竖线和双 & 直接回退。分号分支中，命令前必为分号或 \s 空白。
+-- 短字段扫描将 ASCII 空白统一为一个空格，其他字符集回退 PCRE。
+local commands = { "|", "&&" }
+for _, prefix in ipairs({ ";", " " }) do
+    for _, cmd in ipairs({ "cat", "ls", "id", "whoami", "uname", "pwd", "wget",
+                           "curl", "nc", "bash", "sh", "chmod", "rm" }) do
+        commands[#commands + 1] = prefix .. cmd
+    end
+end
+
+-- 先排除确定不匹配的情形。只接受逐条核对过的完整 PCRE 原文，
 -- 不推断自定义表达式，也不用哈希判断相等。任意一条不在表内就整组回到原逻辑。
 -- 每行列出任意匹配必含的片段（多个片段之间为“或”），包括所有可选分支。
 -- 这里只判断是否需要运行原正则，绝不按片段直接拦截或裁决例外。
--- HIGH、NUMBER 在 SIGNAL 中先处理。其余条件只做 ASCII 小写字面量查找。
+-- 数组部分用于长字段，HIGH、NUMBER 在 SIGNAL 中先处理。
+-- 短字段默认复用数组。对常见的括号、分号等，short 列出更精确的必要片段。
 local HIGH = {}    -- 非 ASCII 字节
 local NUMBER = {}  -- 冒号后跟数字
 local required = {
@@ -30,28 +41,34 @@ local required = {
     [ [=[(?:(union(.*?)select))]=] ] = { "union" },
     [ [=[\bhaving\b\s*[(\d]]=] ] = { "having" },
     [ [=[sleep\((\s*)(\d*)(\s*)\)]=] ] = { "sleep" },
-    [ [=[(?:(?:current_)user|database|schema|connection_id)\s*\(]=] ] = { "(" },
+    [ [=[(?:(?:current_)user|database|schema|connection_id)\s*\(]=] ] = { "(",
+        short = { "user", "database", "schema", "connection_id" } },
     [ [=[(?:etc\/\W*passwd)]=] ] = { "etc/" },
     [ [=[group\s+by.+\(]=] ] = { "group" },
-    [ [=[(?:define|eval|file_get_contents|include|require|require_once|shell_exec|phpinfo|system|passthru|preg_\w+|execute|echo|print|print_r|var_dump|(fp)open|showmodaldialog)\(]=] ] = { "(" },
+    [ [=[(?:define|eval|file_get_contents|include|require|require_once|shell_exec|phpinfo|system|passthru|preg_\w+|execute|echo|print|print_r|var_dump|(fp)open|showmodaldialog)\(]=] ] = { "(",
+        short = { "define", "eval", "file_get_contents", "include", "require", "shell_exec",
+                  "phpinfo", "system", "passthru", "preg_", "execute", "echo(", "print",
+                  "var_dump", "fpopen", "showmodaldialog" } },
     [ [=[java\.lang]=] ] = { "java.lang" },
     [ [=[\<(iframe|script|body|img|layer|div|meta|style|base|object|input)]=] ] = { "<" },
     [ [=[\b(?:alert|confirm|prompt)[\s/*]*(?:/\*[^*/]{0,500}\*/[\s/*]*){0,64}\(]=] ] = { "lert", "confirm", "prompt" },
     [ [=[<(?:svg|math|details)(?:[\s/>])]=] ] = { "<" },
     [ [=[\bon(?:error|load|click|toggle|animationstart|animationend|transitionend|mouseover|focus)\s*=]=] ] = { "onerror", "onload", "onclick", "ontoggle", "onanimation", "ontransition", "onmouseover", "onfocus" },
     -- 两个分支都必须出现 or 或 and，后者取后缀 nd。
-    [ [=[(\b(or|and)\b\s+['"]?\d+['"]?\s*=\s*['"]?\d+|['"]\s*(or|and)\s+['"]?\w+['"]?\s*=\s*['"]?\w+)]=] ] = { "or", "nd" },
+    [ [=[(\b(or|and)\b\s+['"]?\d+['"]?\s*=\s*['"]?\d+|['"]\s*(or|and)\s+['"]?\w+['"]?\s*=\s*['"]?\w+)]=] ] = { "or", "nd",
+        short = { "or ", "nd " } },  -- 两个分支的连接词后都要求空白
     [ [=[['"]\s*(--|#|/\*)]=] ] = { "--", "#", "/*" },
-    [ [=[;\s*(select|insert|update|delete|drop|alter|create|exec|execute|declare)\b]=] ] = { ";" },
+    [ [=[;\s*(select|insert|update|delete|drop|alter|create|exec|execute|declare)\b]=] ] = { ";",
+        short = { "select", "insert", "update", "delete", "drop", "alter", "create", "exec", "declare" } },
     [ [=[\b(waitfor\s+delay|pg_sleep|benchmark)\s*[('"]]=] ] = { "waitfor", "pg_sleep", "benchmark" },
     [ [=[(\{\{[^{}]{1,120}\}\}|\{%[^{}]{1,120}%\}|<%=[^%]{1,120}%>)]=] ] = { "{{", "%" },
     [ [=[(class\.module\.classLoader|jndi:(ldap|rmi|dns|iiop))]=] ] = { "class.module", "jndi:" },
-    [ [=[(rO0AB|O:\d+:"|a:\d+:\{)]=] ] = { "ro0ab", NUMBER },
-    [ [[\b(php|phar|expect|zip)://]] ] = { [[://]] },
+    [ [=[(rO0AB|O:\d+:"|a:\d+:\{)]=] ] = { "ro0ab", NUMBER, short = { "ro0ab", "o:", "a:" } },
+    [ [[\b(php|phar|expect|zip)://]] ] = { [[://]], short = { [[php://]], [[phar://]], [[expect://]], [[zip://]] } },
     [ [=[(%0d%0a|%0a|%0d)\s*(set-cookie|location|content-type|content-length|http/)]=] ] = { "%" },
     [ [=[\.\.[\\/]]=] ] = { ".." },
     [ [=[(win\.ini|boot\.ini)]=] ] = { ".ini" },
-    [ [=[(;|\||&&|\|\|)\s*(cat|ls|id|whoami|uname|pwd|wget|curl|nc|bash|sh|chmod|rm)\b]=] ] = { ";", "|", "&&" },
+    [ [=[(;|\||&&|\|\|)\s*(cat|ls|id|whoami|uname|pwd|wget|curl|nc|bash|sh|chmod|rm)\b]=] ] = { ";", "|", "&&", short = commands },
     [ [=[`\s*(cat|ls|id|whoami|uname|wget|curl|nc|bash|sh|rm)\b[^`]*`]=] ] = { "`" },
     [ [=[%(c0|c1)%|%e0%8|%f0%8|[\xc0-\xc1]|\xe0[\x80-\x9f]|\xf0[\x80-\x8f]]=] ] = { "%", HIGH },
 }
@@ -60,15 +77,74 @@ local required = {
 local SIGNAL = [=[[\x00\x80-\xff]|:\d]=]
 local MIN_SCAN = 256
 
+-- 此条仅由非空 ASCII 字面量组成，每个分支至少三个字节。只认完整原文。
+local UA = [[(HTTrack|Nikto|nmap|masscan|zmap|zgrab|dirbuster|gobuster|feroxbuster|dirsearch|wfuzz|ffuf|nuclei|httpx|whatweb|wafw00f|wpscan|joomscan|droopescan|acunetix|nessus|openvas|appscan|netsparker|w3af|arachni|commix|havij|pangolin|hydra|medusa|patator|xray|vulmap|afrog|libwww|PycURL|sqlmap|sqln|z-grab|grabber|harvest|paros|webinspect|zaproxy|zmeu|httperf|bench| SF/)]]
+
+-- 短字段只扫一遍。每个必要片段保留至多四个连续字节；缩短只会
+-- 增加回退 PCRE 的次数。用最后两字节索引，再向前核对一到两个字节。
+local function short_filter(tokens)
+    local fold, suffix = {}, {}
+    for b = 1, 127 do
+        fold[b] = b >= 65 and b <= 90 and b + 32 or b
+    end
+    for b = 9, 13 do fold[b] = 32 end
+    for _, token in ipairs(tokens) do
+        local pos = math.max(1, math.floor((#token - 1) / 2))
+        local a, b, c, d = token:byte(pos, pos + 3)
+        if not b then
+            fold[a] = nil  -- 单字节信号和 NUL、非 ASCII 一样直接回退
+        elseif not c then
+            suffix[a * 128 + b] = true
+        else
+            local key = d and c * 128 + d or b * 128 + c
+            if suffix[key] ~= true then
+                suffix[key] = suffix[key] or {}
+                suffix[key][d and a * 128 + b or a] = true
+            end
+        end
+    end
+    return { fold = fold, suffix = suffix }
+end
+
+local function short_possible(filter, text)
+    local fold, suffix = filter.fold, filter.suffix
+    local prev, a, b = 0, 0, 0
+    for i = 1, #text do
+        local c = fold[string.byte(text, i)]
+        if not c then return true end
+        local before = suffix[b * 128 + c]
+        if before and (before == true or before[a] or before[prev * 128 + a]) then
+            return true
+        end
+        prev, a, b = a, b, c
+    end
+    return false
+end
+
 local function build_filter(valid, namespace)
+    if namespace == "user-agent" and #valid == 1 and valid[1] == UA then
+        local branches = {}
+        for word in UA:gmatch("[^()|]+") do
+            branches[#branches + 1] = word:gsub("[A-Z]", function(c)
+                return string.char(c:byte() + 32)
+            end)
+        end
+        return { short = short_filter(branches) }
+    end
     if namespace ~= "args" and namespace ~= "cookie" then
         return nil
     end
+    local short = {}
     local tokens, seen = {}, { [HIGH] = true, [NUMBER] = true }
     for i = 1, #valid do
         local group = required[valid[i]]
         if not group then
             return nil
+        end
+        for _, token in ipairs(group.short or group) do
+            if token ~= HIGH then
+                short[#short + 1] = token
+            end
         end
         for _, token in ipairs(group) do
             if not seen[token] then
@@ -77,6 +153,8 @@ local function build_filter(valid, namespace)
             end
         end
     end
+    -- 少量规则直接交给 PCRE，避免扫描成本超过原始匹配。
+    if #valid >= 16 then tokens.short = short_filter(short) end
     return tokens
 end
 
@@ -216,8 +294,18 @@ function _M.match(obj, subject, should_allow)
     -- 错误必须计数并记录，不能伪装成普通的“未命中”。
     local joined_hit = false
     if obj.joined then
-        if obj.filter and #subject >= MIN_SCAN and not possible(obj.filter, subject) then
-            return false, nil
+        local filter = obj.filter
+        if filter then
+            if #subject < MIN_SCAN and filter.short then
+                local ok, maybe = pcall(short_possible, filter.short, subject)
+                if not ok then
+                    record_runtime_error(obj.joined, maybe)
+                elseif not maybe then
+                    return false, nil
+                end
+            elseif #subject >= MIN_SCAN and #filter > 0 and not possible(filter, subject) then
+                return false, nil
+            end
         end
         local ok, from, _, err = pcall(ngx.re.find, subject, obj.joined, FLAGS)
         if not ok then

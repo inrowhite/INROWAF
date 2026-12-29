@@ -976,6 +976,9 @@ assert(loadfile("tests/dashboard-regression.lua"))()
 assert(loadfile("tests/blacklist-regression.lua"))()
 assert(loadfile("tests/perf-body-regression.lua"))()
 assert(loadfile("tests/perf-rule-regression.lua"))()
+assert(loadfile("tests/perf-match-regression.lua"))()
+assert(loadfile("tests/perf-ip-regression.lua"))()
+assert(loadfile("tests/perf-request-regression.lua"))(new_dict)
 
 if failures == 0 then
     print(("OK   %d checks passed"):format(checks))

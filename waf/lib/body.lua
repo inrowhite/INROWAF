@@ -291,7 +291,7 @@ local function check_multipart(body, boundary)
             return true, rule, "post-body"
         end
 
-        if not filename then
+        if not filename and util.has_variants(sample) then
             local chain = util.decode_chain(sample, 8)
             for i = 1, #chain do
                 hit, rule = match_request(args_rules, chain[i])
@@ -334,8 +334,8 @@ end
 
 local function match_json_string(value)
     local hit, rule = match_request(args_rules, value)
-    if hit then
-        return true, rule
+    if hit or not util.has_variants(value) then
+        return hit, rule
     end
     local chain = util.decode_chain(value, 8)
     for i = 1, #chain do
@@ -397,13 +397,18 @@ local function check_json(body)
 end
 
 
+local function skip_body_value()
+    return ngx.var.waf_skip_body
+end
+
+
 --- 检测当前请求正文。返回 true, 规则描述, 类型 表示命中。
 function _M.check()
     -- /uploadFile 这类 content_by_lua 的流式上传处理需要自己消费 raw body socket，
     -- 外层不能先 read_body，否则 socket 已被读过。这些 location 在 nginx.conf 里
     -- 用 set $waf_skip_body 1; 声明，由处理脚本自己做文件名/后缀校验。
     -- ngx.var 访问未定义变量会抛错，这里兜一层。
-    local skip_ok, skip = pcall(function() return ngx.var.waf_skip_body end)
+    local skip_ok, skip = pcall(skip_body_value)
     if skip_ok and skip == "1" then
         return false, nil, nil
     end
@@ -484,16 +489,13 @@ function _M.check()
         return true, rule, "post-body"
     end
 
-    local chain
-    if is_form then
-        chain = util.form_decode_chain(body, 8)
-    else
-        chain = util.decode_chain(body, 8)
-    end
-    for i = 1, #chain do
-        hit, rule = match_request(args_rules, chain[i])
-        if hit then
-            return true, rule, "post-body"
+    if util.has_variants(body, is_form) then
+        local chain = is_form and util.form_decode_chain(body, 8) or util.decode_chain(body, 8)
+        for i = 1, #chain do
+            hit, rule = match_request(args_rules, chain[i])
+            if hit then
+                return true, rule, "post-body"
+            end
         end
     end
 

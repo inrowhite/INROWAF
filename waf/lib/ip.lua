@@ -12,6 +12,7 @@
 local _M = {}
 
 local math_floor = math.floor
+local string_byte = string.byte
 local string_match = string.match
 local table_sort = table.sort
 local table_insert = table.insert
@@ -21,25 +22,38 @@ local table_insert = table.insert
 local UINT32 = 4294967296.0  -- 2^32
 
 
---- 点分十进制 IPv4 转 32 位整数。
--- 每段必须是 1~3 位数字且 0~255，否则返回 nil（不接受前导零之外的畸形输入）。
+-- 一次读取最多 3 位十进制数字及分隔符，避免四次捕获子串和 tonumber。
+-- 前三段后必须紧跟点，最后一段后必须是字符串末尾（sep 为 nil）。
+local function decimal_part(ip, i, sep)
+    local a, b, c, d = string_byte(ip, i, i + 3)
+    if not a or a < 48 or a > 57 then return nil end
+    a = a - 48
+    if b == sep then return a, i + 2 end
+    if not b or b < 48 or b > 57 then return nil end
+    a = a * 10 + b - 48
+    if c == sep then return a, i + 3 end
+    if not c or c < 48 or c > 57 or d ~= sep then return nil end
+    return a * 10 + c - 48, i + 4
+end
+
+
+--- 点分十进制 IPv4 转 32 位整数。保留原有的段长和合成值范围判断。
 function _M.v4_to_int(ip)
-    if type(ip) ~= "string" then
+    if type(ip) ~= "string" or #ip < 7 or #ip > 15 then
         return nil
     end
 
-    local a, b, c, d = string_match(ip, "^(%d+)%.(%d+)%.(%d+)%.(%d+)$")
-    if not a then
-        return nil
-    end
+    local a, i = decimal_part(ip, 1, 46)
+    if not a then return nil end
+    local b, j = decimal_part(ip, i, 46)
+    if not b then return nil end
+    local c, k = decimal_part(ip, j, 46)
+    if not c then return nil end
+    local d = decimal_part(ip, k, nil)
+    if not d then return nil end
 
-    if #a > 3 or #b > 3 or #c > 3 or #d > 3 then
-        return nil
-    end
-
-    local n = tonumber(a) * 16777216.0 + tonumber(b) * 65536.0
-        + tonumber(c) * 256.0 + tonumber(d)
-    if n < 0.0 or n >= UINT32 then
+    local n = a * 16777216.0 + b * 65536.0 + c * 256.0 + d
+    if n >= UINT32 then
         return nil
     end
 
