@@ -1,12 +1,8 @@
 -- lib/rules.lua
 -- 正则规则加载与编译。
 --
--- 性能策略：把同一字段的所有规则拼成一个 alternation 大正则，
--- 绝大多数正常请求只需要 1 次 pcre_exec 就能判定"没有命中"；
--- 只有真的命中（也就是马上要拦截、要写日志）时才逐条再跑一次做归因。
--- 旧实现是 规则数 x 参数数 次 pcre_exec，且每次都 ngx.re.match 构造捕获表。
---
--- 另外统一改用 ngx.re.find：只返回命中的字节偏移，不构造捕获表，比 ngx.re.match 明显快。
+-- 长字段先做必要条件检查。其他情况使用原始合并正则，命中时再逐条归因。
+-- 规则原文、顺序、ID、例外回调和逐条兜底都由原始规则集决定。
 
 local util = require "lib.util"
 
@@ -19,267 +15,69 @@ local runtime_errors = 0
 local last_error_log_at = -1e20
 
 
-------------------------------------------------------------------------
--- 快速预筛（fastpath）
---
--- 思路：从规则里提取"必定出现的字面片段"（token，长度 >= TOKEN_MIN）。
--- 若待检文本既不含任何 token、也不含高信号注入标点，则该规则集全部规则
--- 都不可能命中，直接跳过合并正则扫描与后续解码链。
---
--- 提取是保守的：字符类、分组、量词跟随的字符一律视为"提供不了必现片段"；
--- 任一分支提取不出 token 就把整个规则集的 fastpath 关掉（退回恒跑正则）。
--- 因此只会"少过滤"（多跑一次正则），绝不会"错过滤"（漏掉本应命中的请求）。
-------------------------------------------------------------------------
+-- 长字段先排除确定不匹配的情形。只接受逐条核对过的完整 PCRE 原文，
+-- 不推断自定义表达式，也不用哈希判断相等。任意一条不在表内就整组回到原逻辑。
+-- 每行列出任意匹配必含的片段（多个片段之间为“或”），包括所有可选分支。
+-- 这里只判断是否需要运行原正则，绝不按片段直接拦截或裁决例外。
+-- HIGH、NUMBER 在 SIGNAL 中先处理。其余条件只做 ASCII 小写字面量查找。
+local HIGH = {}    -- 非 ASCII 字节
+local NUMBER = {}  -- 冒号后跟数字
+local required = {
+    [ [=[\.\./]=] ] = { ".." },
+    [ [=[\:\$]=] ] = { "$" },
+    [ [=[\$\{]=] ] = { "$" },
+    [ [=[select.+(from|limit)]=] ] = { "select" },
+    [ [=[(?:(union(.*?)select))]=] ] = { "union" },
+    [ [=[\bhaving\b\s*[(\d]]=] ] = { "having" },
+    [ [=[sleep\((\s*)(\d*)(\s*)\)]=] ] = { "sleep" },
+    [ [=[(?:(?:current_)user|database|schema|connection_id)\s*\(]=] ] = { "(" },
+    [ [=[(?:etc\/\W*passwd)]=] ] = { "etc/" },
+    [ [=[group\s+by.+\(]=] ] = { "group" },
+    [ [=[(?:define|eval|file_get_contents|include|require|require_once|shell_exec|phpinfo|system|passthru|preg_\w+|execute|echo|print|print_r|var_dump|(fp)open|showmodaldialog)\(]=] ] = { "(" },
+    [ [=[java\.lang]=] ] = { "java.lang" },
+    [ [=[\<(iframe|script|body|img|layer|div|meta|style|base|object|input)]=] ] = { "<" },
+    [ [=[\b(?:alert|confirm|prompt)[\s/*]*(?:/\*[^*/]{0,500}\*/[\s/*]*){0,64}\(]=] ] = { "lert", "confirm", "prompt" },
+    [ [=[<(?:svg|math|details)(?:[\s/>])]=] ] = { "<" },
+    [ [=[\bon(?:error|load|click|toggle|animationstart|animationend|transitionend|mouseover|focus)\s*=]=] ] = { "onerror", "onload", "onclick", "ontoggle", "onanimation", "ontransition", "onmouseover", "onfocus" },
+    -- 两个分支都必须出现 or 或 and，后者取后缀 nd。
+    [ [=[(\b(or|and)\b\s+['"]?\d+['"]?\s*=\s*['"]?\d+|['"]\s*(or|and)\s+['"]?\w+['"]?\s*=\s*['"]?\w+)]=] ] = { "or", "nd" },
+    [ [=[['"]\s*(--|#|/\*)]=] ] = { "--", "#", "/*" },
+    [ [=[;\s*(select|insert|update|delete|drop|alter|create|exec|execute|declare)\b]=] ] = { ";" },
+    [ [=[\b(waitfor\s+delay|pg_sleep|benchmark)\s*[('"]]=] ] = { "waitfor", "pg_sleep", "benchmark" },
+    [ [=[(\{\{[^{}]{1,120}\}\}|\{%[^{}]{1,120}%\}|<%=[^%]{1,120}%>)]=] ] = { "{{", "%" },
+    [ [=[(class\.module\.classLoader|jndi:(ldap|rmi|dns|iiop))]=] ] = { "class.module", "jndi:" },
+    [ [=[(rO0AB|O:\d+:"|a:\d+:\{)]=] ] = { "ro0ab", NUMBER },
+    [ [[\b(php|phar|expect|zip)://]] ] = { [[://]] },
+    [ [=[(%0d%0a|%0a|%0d)\s*(set-cookie|location|content-type|content-length|http/)]=] ] = { "%" },
+    [ [=[\.\.[\\/]]=] ] = { ".." },
+    [ [=[(win\.ini|boot\.ini)]=] ] = { ".ini" },
+    [ [=[(;|\||&&|\|\|)\s*(cat|ls|id|whoami|uname|pwd|wget|curl|nc|bash|sh|chmod|rm)\b]=] ] = { ";", "|", "&&" },
+    [ [=[`\s*(cat|ls|id|whoami|uname|wget|curl|nc|bash|sh|rm)\b[^`]*`]=] ] = { "`" },
+    [ [=[%(c0|c1)%|%e0%8|%f0%8|[\xc0-\xc1]|\xe0[\x80-\x9f]|\xf0[\x80-\x8f]]=] ] = { "%", HIGH },
+}
 
-local TOKEN_MIN = 3
-local TOKENS_MAX = 256
+-- 大小写折叠仅用于纯 ASCII。含 NUL、非 ASCII 及预筛出错均使用完整正则。
+local SIGNAL = [=[[\x00\x80-\xff]|:\d]=]
+local MIN_SCAN = 256
 
--- 高信号注入标点。不含 = & . / 空格 等普通参数里大量出现的字符，
--- 它们带来的过滤价值由 token 承担（规则若必须这些字符，会以字面 token 形式出现）。
-local SPECIAL_CHARS = "\"';<>|%$(){}\\#?!~^-+"
-
-local function build_special_pattern()
-    local out = { "[" }
-    for i = 1, #SPECIAL_CHARS do
-        local c = SPECIAL_CHARS:sub(i, i)
-        if c:match("[%^%]%-%\\]") then
-            out[#out + 1] = "%" .. c
-        else
-            out[#out + 1] = c
-        end
+local function build_filter(valid, namespace)
+    if namespace ~= "args" and namespace ~= "cookie" then
+        return nil
     end
-    out[#out + 1] = "]"
-    return table.concat(out)
-end
-
-local SPECIAL_PATTERN = build_special_pattern()
-
-local function contains_special(s)
-    return string.find(s, SPECIAL_PATTERN) ~= nil
-end
-
-local QUANT = { ["?"] = true, ["*"] = true, ["+"] = true, ["{"] = true }
-
-local function skip_brace(branch, i, n)
-    -- 从 i 处（应为 '{'）跳到 '}' 之后
-    while i <= n and branch:sub(i, i) ~= "}" do
-        i = i + 1
-    end
-    return i + 1
-end
-
-local function skip_class(branch, i, n)
-    -- 从 i 处（应为 '['）跳过整个字符类，返回类之后的位置
-    local j = i + 1
-    if branch:sub(j, j) == "]" then
-        j = j + 1  -- 开头的 ] 是字面量
-    end
-    while j <= n do
-        local d = branch:sub(j, j)
-        if d == "\\" then
-            j = j + 2
-        elseif d == "]" then
-            return j + 1
-        else
-            j = j + 1
-        end
-    end
-    return j
-end
-
-local function skip_group(branch, i, n)
-    -- 从 '(' 之后开始，跳到配对 ')' 之后
-    local depth = 1
-    local j = i
-    while j <= n and depth > 0 do
-        local d = branch:sub(j, j)
-        if d == "\\" then
-            j = j + 2
-        elseif d == "[" then
-            j = skip_class(branch, j, n)
-        elseif d == "(" then
-            depth = depth + 1
-            j = j + 1
-        elseif d == ")" then
-            depth = depth - 1
-            j = j + 1
-        else
-            j = j + 1
-        end
-    end
-    return j
-end
-
---- 提取单个顶层分支的必现字面片段。空数组表示该分支推不出任何过滤条件。
-local function branch_tokens(branch)
-    local tokens = {}
-    local run = ""
-
-    local function flush()
-        if #run >= TOKEN_MIN then
-            tokens[#tokens + 1] = run
-        end
-        run = ""
-    end
-
-    local i, n = 1, #branch
-    while i <= n do
-        local c = branch:sub(i, i)
-
-        if c == "\\" then
-            local nx = branch:sub(i + 1, i + 1)
-            local q = branch:sub(i + 2, i + 2)
-            if QUANT[q] then
-                if q == "+" then
-                    run = run .. nx  -- 至少出现一次，必现
-                end
-                flush()
-                i = i + 2
-                if q == "{" then
-                    i = skip_brace(branch, i, n)
-                else
-                    i = i + 1
-                end
-            else
-                run = run .. nx
-                i = i + 2
-            end
-
-        elseif c == "[" then
-            flush()
-            i = skip_class(branch, i, n)
-            local q = branch:sub(i, i)
-            if QUANT[q] then
-                i = i + 1
-                if q == "{" then
-                    i = skip_brace(branch, i, n)
-                end
-            end
-
-        elseif c == "(" then
-            flush()
-            i = skip_group(branch, i + 1, n)
-            local q = branch:sub(i, i)
-            if QUANT[q] then
-                i = i + 1
-                if q == "{" then
-                    i = skip_brace(branch, i, n)
-                end
-            end
-
-        elseif c == ")" then
-            flush()
-            i = i + 1
-
-        elseif c == "." or c == "*" or c == "?" or c == "+" or c == "^" or c == "$" then
-            flush()
-            i = i + 1
-
-        elseif c == "{" then
-            flush()
-            i = skip_brace(branch, i, n)
-
-        else
-            local q = branch:sub(i + 1, i + 1)
-            if QUANT[q] then
-                if q == "+" then
-                    run = run .. c
-                end
-                flush()
-                i = i + 2
-                if q == "{" then
-                    i = skip_brace(branch, i, n)
-                end
-            else
-                run = run .. c
-                i = i + 1
-            end
-        end
-    end
-    flush()
-    return tokens
-end
-
---- 按顶层 | 拆分（不切开类、分组、转义内部的 |）。
-local function split_branches(pattern)
-    local branches = { "" }
-    local depth, in_class = 0, false
-    local i, n = 1, #pattern
-    while i <= n do
-        local c = pattern:sub(i, i)
-        if c == "\\" then
-            branches[#branches] = branches[#branches] .. pattern:sub(i, i + 1)
-            i = i + 2
-        elseif in_class then
-            branches[#branches] = branches[#branches] .. c
-            if c == "]" then
-                in_class = false
-            end
-            i = i + 1
-        elseif c == "[" then
-            in_class = true
-            branches[#branches] = branches[#branches] .. c
-            i = i + 1
-        elseif c == "(" then
-            depth = depth + 1
-            branches[#branches] = branches[#branches] .. c
-            i = i + 1
-        elseif c == ")" then
-            depth = depth - 1
-            branches[#branches] = branches[#branches] .. c
-            i = i + 1
-        elseif c == "|" and depth == 0 then
-            branches[#branches + 1] = ""
-            i = i + 1
-        else
-            branches[#branches] = branches[#branches] .. c
-            i = i + 1
-        end
-    end
-    return branches
-end
-
---- 单条规则的全部顶层分支都能给出 token 时返回 token 数组，否则返回 nil。
-local function rule_tokens(pattern)
-    local branches = split_branches(pattern)
-    local tokens = {}
-    local seen = {}
-    for bi = 1, #branches do
-        local bt = branch_tokens(branches[bi])
-        if #bt == 0 then
+    local tokens, seen = {}, { [HIGH] = true, [NUMBER] = true }
+    for i = 1, #valid do
+        local group = required[valid[i]]
+        if not group then
             return nil
         end
-        for ti = 1, #bt do
-            if not seen[bt[ti]] then
-                seen[bt[ti]] = true
-                tokens[#tokens + 1] = bt[ti]
+        for _, token in ipairs(group) do
+            if not seen[token] then
+                tokens[#tokens + 1] = token
+                seen[token] = true
             end
         end
     end
     return tokens
-end
-
-
---- 汇总规则集的预筛表。
-local function build_fastpath(valid)
-    local tokens = {}
-    local seen = {}
-    for i = 1, #valid do
-        local rt = rule_tokens(valid[i])
-        if not rt then
-            return {}, false
-        end
-        for j = 1, #rt do
-            if not seen[rt[j]] then
-                seen[rt[j]] = true
-                tokens[#tokens + 1] = rt[j]
-            end
-        end
-        if #tokens > TOKENS_MAX then
-            return {}, false
-        end
-    end
-    return tokens, #tokens > 0
 end
 
 local function counter_dict()
@@ -306,6 +104,26 @@ local function record_runtime_error(rule, err)
                 "; rule=", tostring(rule))
     end
 end
+
+local function possible(tokens, subject)
+    local ok, from, to, err = pcall(ngx.re.find, subject, SIGNAL, FLAGS)
+    err = err or (from == nil and type(to) == "string" and to or nil)
+    if not ok or err then
+        record_runtime_error(SIGNAL, err or from)
+        return true
+    end
+    if from then
+        return true
+    end
+    local text = string.lower(subject)
+    for i = 1, #tokens do
+        if string.find(text, tokens[i], 1, true) then
+            return true
+        end
+    end
+    return false
+end
+
 
 function _M.stats()
     local total = runtime_errors
@@ -378,6 +196,7 @@ function _M.compile(lines, namespace)
         ids = ids,
         total = #valid,
         joined = joined,
+        filter = joined and build_filter(valid, namespace),
         rejected = rejected,
     }
 end
@@ -397,6 +216,9 @@ function _M.match(obj, subject, should_allow)
     -- 错误必须计数并记录，不能伪装成普通的“未命中”。
     local joined_hit = false
     if obj.joined then
+        if obj.filter and #subject >= MIN_SCAN and not possible(obj.filter, subject) then
+            return false, nil
+        end
         local ok, from, _, err = pcall(ngx.re.find, subject, obj.joined, FLAGS)
         if not ok then
             record_runtime_error(obj.joined, from)

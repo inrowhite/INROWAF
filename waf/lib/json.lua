@@ -159,45 +159,64 @@ local function skip_ws(s, i)
 end
 
 
+local DECODE_ESCAPES = {
+    b = "\b", f = "\f", n = "\n", r = "\r", t = "\t",
+    ['"'] = '"', ["\\"] = "\\", ["/"] = "/",
+}
+
+
 local function decode_string(s, i)
-    -- i 指向开引号之后
+    -- 只在首个引号前查找反斜杠，避免每个短字段都搜索剩余的整篇 JSON。
+    local quote = s:find('"', i, true)
+    if quote then
+        local value = s:sub(i, quote - 1)
+        if not value:find("\\", 1, true) then
+            return value, quote + 1
+        end
+    end
+
+    -- 有转义时逐段追加原文，保留转义解析顺序和错误位置。
     local buf = {}
     while true do
-        local c = s:sub(i, i)
-        if c == "" then
-            return nil, i, "unterminated string"
-        elseif c == '"' then
-            return table.concat(buf), i + 1
-        elseif c == "\\" then
-            local n = s:sub(i + 1, i + 1)
-            if n == "u" then
-                local hex = s:sub(i + 2, i + 5)
-                local cp = tonumber(hex, 16)
-                if not cp then
-                    return nil, i, "bad \\u escape"
-                end
-                i = i + 6
-                -- 代理对
-                if cp >= 0xD800 and cp <= 0xDBFF and s:sub(i, i + 1) == "\\u" then
-                    local lo = tonumber(s:sub(i + 2, i + 5), 16)
-                    if lo and lo >= 0xDC00 and lo <= 0xDFFF then
-                        cp = 0x10000 + (cp - 0xD800) * 0x400 + (lo - 0xDC00)
-                        i = i + 6
-                    end
-                end
-                buf[#buf + 1] = utf8_char(cp)
-            else
-                local map = { b = "\b", f = "\f", n = "\n", r = "\r", t = "\t",
-                              ['"'] = '"', ["\\"] = "\\", ["/"] = "/" }
-                if not map[n] then
-                    return nil, i, "bad escape \\" .. n
-                end
-                buf[#buf + 1] = map[n]
-                i = i + 2
-            end
-        else
-            buf[#buf + 1] = c
+        local first = i
+        local b = s:byte(i)
+        while b and b ~= 34 and b ~= 92 do  -- 双引号或反斜杠
             i = i + 1
+            b = s:byte(i)
+        end
+        if not b then
+            return nil, i, "unterminated string"
+        end
+        if first < i then
+            buf[#buf + 1] = s:sub(first, i - 1)
+        end
+        if b == 34 then
+            return table.concat(buf), i + 1
+        end
+
+        local n = s:sub(i + 1, i + 1)
+        if n == "u" then
+            local hex = s:sub(i + 2, i + 5)
+            local cp = tonumber(hex, 16)
+            if not cp then
+                return nil, i, "bad \\u escape"
+            end
+            i = i + 6
+            -- 代理对
+            if cp >= 0xD800 and cp <= 0xDBFF and s:sub(i, i + 1) == "\\u" then
+                local lo = tonumber(s:sub(i + 2, i + 5), 16)
+                if lo and lo >= 0xDC00 and lo <= 0xDFFF then
+                    cp = 0x10000 + (cp - 0xD800) * 0x400 + (lo - 0xDC00)
+                    i = i + 6
+                end
+            end
+            buf[#buf + 1] = utf8_char(cp)
+        else
+            if not DECODE_ESCAPES[n] then
+                return nil, i, "bad escape \\" .. n
+            end
+            buf[#buf + 1] = DECODE_ESCAPES[n]
+            i = i + 2
         end
     end
 end

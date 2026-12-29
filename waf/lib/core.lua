@@ -45,8 +45,8 @@ local degraded_reason = nil
 -- 请求上下文缓存（每个请求只读一次 ngx.var）
 ------------------------------------------------------------------------
 
-local function reqctx()
-    local c = ngx.ctx.waf_req
+local function reqctx(ctx)
+    local c = ctx.waf_req
     if not c then
         c = {
             uri = ngx.var.request_uri or "",
@@ -58,7 +58,7 @@ local function reqctx()
             ua = ngx.var.http_user_agent,
             cookie = ngx.var.http_cookie,
         }
-        ngx.ctx.waf_req = c
+        ctx.waf_req = c
     end
     return c
 end
@@ -68,7 +68,7 @@ end
 local policy_checks = {}
 for _, field in ipairs({"url", "args", "cookie", "user-agent", "header", "post-body"}) do
     policy_checks[field] = function(_, rule_id)
-        return policy.allows(rule_policy, rule_id, field, reqctx().path)
+        return policy.allows(rule_policy, rule_id, field, reqctx(ngx.ctx).path)
     end
 end
 
@@ -148,8 +148,8 @@ local function pick_from_xff(value)
 end
 
 
-function _M.client_ip()
-    local cached = ngx.ctx.waf_client_ip
+local function client_ip(ctx)
+    local cached = ctx.waf_client_ip
     if cached then
         return cached
     end
@@ -169,8 +169,13 @@ function _M.client_ip()
         end
     end
 
-    ngx.ctx.waf_client_ip = ip
+    ctx.waf_client_ip = ip
     return ip
+end
+
+
+function _M.client_ip()
+    return client_ip(ngx.ctx)
 end
 
 
@@ -220,13 +225,13 @@ _M.block = block
 ------------------------------------------------------------------------
 
 --- 白/黑名单。返回 true 表示已由名单裁决，无需继续检测。
-local function check_lists(ip, ip_int)
+local function check_lists(ctx, ip, ip_int)
     if ip_white_exact and ipmod.matcher_match(ip_white_exact, ip, ip_int) then
         return true
     end
 
     if host_white and host_white.total > 0 then
-        local hit = rules.match(host_white, reqctx().host)
+        local hit = rules.match(host_white, reqctx(ctx).host)
         if hit then
             return true
         end
@@ -234,7 +239,7 @@ local function check_lists(ip, ip_int)
 
     local blocked, source, entry = blacklist.lookup(ip, ip_int)
     if blocked then
-        block(ip, "BLACK", reqctx().uri, source .. " blacklist " .. tostring(entry))
+        block(ip, "BLACK", reqctx(ctx).uri, source .. " blacklist " .. tostring(entry))
         return true
     end
 
@@ -246,21 +251,21 @@ local function check_lists(ip, ip_int)
 end
 
 
-local function check_scanners()
+local function check_scanners(ctx)
     if ngx.var.http_acunetix_aspect or ngx.var.http_x_scan_memo then
-        block(nil, "SCAN", reqctx().uri, "scanner header", cfg.scanner_status)
+        block(nil, "SCAN", reqctx(ctx).uri, "scanner header", cfg.scanner_status)
         return true
     end
     return false
 end
 
 
-local function check_cc(ip)
+local function check_cc(ip, req)
     if not opts.cc then
         return false
     end
 
-    local uri = reqctx().uri
+    local uri = req.uri
     if not uri or uri == "" then
         return false
     end
@@ -304,22 +309,22 @@ local function match_header_value(value, field)
 end
 
 
-local function check_ua()
-    local ua = reqctx().ua
+local function check_ua(req)
+    local ua = req.ua
     if not ua or ua == "" then
         return false
     end
 
     local hit, rule = match_rules("user-agent", ua_rules, ua)
     if hit then
-        block(nil, "UA", reqctx().uri, rule)
+        block(nil, "UA", req.uri, rule)
         return true
     end
 
     if opts.header then
         hit, rule = match_header_value(ua, "user-agent")
         if hit then
-            block(nil, "UA", reqctx().uri, rule)
+            block(nil, "UA", req.uri, rule)
             return true
         end
     end
@@ -338,7 +343,7 @@ local HEADER_FIELDS = {
     { var = "http_x_real_ip", name = "X-Real-IP" },
 }
 
-local function check_headers()
+local function check_headers(req)
     if not opts.header then
         return false
     end
@@ -350,7 +355,7 @@ local function check_headers()
             local hit, rule = match_header_value(value, "header")
             if hit then
                 -- 日志只写头名称与规则，避免泄漏 X-Api-Key 等敏感头值。
-                block(nil, "HEADER", reqctx().uri, "header " .. field.name .. ": " .. rule)
+                block(nil, "HEADER", req.uri, "header " .. field.name .. ": " .. rule)
                 return true
             end
         end
@@ -359,12 +364,12 @@ local function check_headers()
 end
 
 
-local function check_url()
+local function check_url(req)
     if not opts.url_deny then
         return false
     end
 
-    local uri = reqctx().uri
+    local uri = req.uri
     local hit, rule = match_rules("url", url_rules, uri)
     if hit then
         block(nil, "GET", uri, rule)
@@ -385,8 +390,8 @@ local function check_url()
 end
 
 
-local function check_args()
-    local qs = reqctx().args
+local function check_args(req)
+    local qs = req.args
     if not qs or qs == "" then
         return false
     end
@@ -395,7 +400,7 @@ local function check_args()
     -- ngx.re.match + 每次都 unescape 的写法。
     local hit, rule = match_rules("args", args_rules, qs)
     if hit then
-        block(nil, "GET", reqctx().uri, rule)
+        block(nil, "GET", req.uri, rule)
         return true
     end
 
@@ -403,7 +408,7 @@ local function check_args()
     for i = 1, #chain do
         hit, rule = match_rules("args", args_rules, chain[i])
         if hit then
-            block(nil, "GET", reqctx().uri, rule)
+            block(nil, "GET", req.uri, rule)
             return true
         end
     end
@@ -412,19 +417,19 @@ local function check_args()
 end
 
 
-local function check_cookie()
+local function check_cookie(req)
     if not opts.cookie then
         return false
     end
 
-    local ck = reqctx().cookie
+    local ck = req.cookie
     if not ck or ck == "" then
         return false
     end
 
     local hit, rule = match_rules("cookie", cookie_rules, ck)
     if hit then
-        block(nil, "Cookie", reqctx().uri, rule)
+        block(nil, "Cookie", req.uri, rule)
         return true
     end
 
@@ -432,7 +437,7 @@ local function check_cookie()
     for i = 1, #chain do
         hit, rule = match_rules("cookie", cookie_rules, chain[i])
         if hit then
-            block(nil, "Cookie", reqctx().uri, rule)
+            block(nil, "Cookie", req.uri, rule)
             return true
         end
     end
@@ -441,14 +446,14 @@ local function check_cookie()
 end
 
 
-local function check_body()
+local function check_body(req)
     if not opts.post then
         return false
     end
 
     local hit, rule, kind = body.check()
     if hit then
-        block(nil, ngx.req.get_method(), reqctx().uri, (kind or "post") .. ": " .. rule)
+        block(nil, ngx.req.get_method(), req.uri, (kind or "post") .. ": " .. rule)
         return true
     end
 
@@ -459,6 +464,56 @@ end
 ------------------------------------------------------------------------
 -- 请求入口
 ------------------------------------------------------------------------
+
+-- 受保护的回调只创建一次。ngx.ctx 每次读取都要查询当前请求，仅在本次调用内复用。
+local function skip_all_value()
+    return ngx.var.waf_skip_all
+end
+
+
+local function inspect()
+    local ctx = ngx.ctx
+    local ip = client_ip(ctx)
+    local ip_int = ipmod.v4_to_int(ip)
+
+    -- 一次客户端请求只计一次：nginx 的 index 指令会触发内部 redirect
+    -- （/ -> /index.html），access 阶段会再跑一遍。实测 ngx.ctx 在内部
+    -- redirect 之间不会保留（request_id 也会变），所以用 ngx.req.is_internal()
+    -- 排除内部请求/子请求，再保留 ctx 标记做双保险。
+    local iok, internal = pcall(ngx.req.is_internal)
+    if (not iok or not internal) and not ctx.waf_counted then
+        ctx.waf_counted = true
+        statsmod.hit()
+    end
+
+    if check_lists(ctx, ip, ip_int) then
+        return
+    end
+    if check_scanners(ctx) then
+        return
+    end
+    local req = reqctx(ctx)
+    if check_cc(ip, req) then
+        return
+    end
+    if check_ua(req) then
+        return
+    end
+    if check_headers(req) then
+        return
+    end
+    if check_url(req) then
+        return
+    end
+    if check_args(req) then
+        return
+    end
+    if check_cookie(req) then
+        return
+    end
+    check_body(req)
+end
+
 
 function _M.exec()
     if not enabled then
@@ -473,51 +528,12 @@ function _M.exec()
     -- 否则保存含 "select.+" 的规则、或按关键字检索攻击日志时，
     -- 会被 WAF 自己的规则拦掉。这些 location 的鉴权由 nginx 的
     -- auth_basic + allow/deny 负责。
-    local skip_ok, skip_all = pcall(function() return ngx.var.waf_skip_all end)
+    local skip_ok, skip_all = pcall(skip_all_value)
     if skip_ok and skip_all == "1" then
         return
     end
 
-    local ok, err = pcall(function()
-        local ip = _M.client_ip()
-        local ip_int = ipmod.v4_to_int(ip)
-
-        -- 一次客户端请求只计一次：nginx 的 index 指令会触发内部 redirect
-        -- （/ -> /index.html），access 阶段会再跑一遍。实测 ngx.ctx 在内部
-        -- redirect 之间不会保留（request_id 也会变），所以用 ngx.req.is_internal()
-        -- 排除内部请求/子请求，再保留 ctx 标记做双保险。
-        local iok, internal = pcall(ngx.req.is_internal)
-        if (not iok or not internal) and not ngx.ctx.waf_counted then
-            ngx.ctx.waf_counted = true
-            statsmod.hit()
-        end
-
-        if check_lists(ip, ip_int) then
-            return
-        end
-        if check_scanners() then
-            return
-        end
-        if check_cc(ip) then
-            return
-        end
-        if check_ua() then
-            return
-        end
-        if check_headers() then
-            return
-        end
-        if check_url() then
-            return
-        end
-        if check_args() then
-            return
-        end
-        if check_cookie() then
-            return
-        end
-        check_body()
-    end)
+    local ok, err = pcall(inspect)
 
     if not ok then
         failure.handle("exec", err)

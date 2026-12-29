@@ -307,22 +307,17 @@ end
 
 
 local function json_depth_within(text, max_depth)
-    local depth = 0
-    local in_string = false
-    local escaped = false
-
-    for i = 1, #text do
+    local depth, i = 0, 1
+    while i <= #text do
         local b = text:byte(i)
-        if in_string then
-            if escaped then
-                escaped = false
-            elseif b == 92 then
-                escaped = true
-            elseif b == 34 then
-                in_string = false
-            end
-        elseif b == 34 then
-            in_string = true
+        if b == 34 then
+            -- 连续反斜杠为偶数时，引号才结束字符串。格式错误留给解码器处理。
+            repeat
+                i = string_find(text, '"', i + 1, true)
+                if not i then return true end
+                local first = i
+                while text:byte(first - 1) == 92 do first = first - 1 end
+            until (i - first) % 2 == 0
         elseif b == 123 or b == 91 then
             depth = depth + 1
             if depth > max_depth then
@@ -331,6 +326,7 @@ local function json_depth_within(text, max_depth)
         elseif b == 125 or b == 93 then
             depth = depth - 1
         end
+        i = i + 1
     end
     return true
 end
@@ -471,11 +467,13 @@ function _M.check()
     end
     if is_form then
         local fields = 1
-        for _ in body:gmatch("&") do
+        local sep = string_find(body, "&", 1, true)
+        while sep do
             fields = fields + 1
             if fields > cfg.max_fields then
                 return true, "form field limit exceeded", "post-body"
             end
+            sep = string_find(body, "&", sep + 1, true)
         end
     end
 

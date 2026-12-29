@@ -974,6 +974,8 @@ end
 assert(loadfile("tests/log-regression.lua"))()
 assert(loadfile("tests/dashboard-regression.lua"))()
 assert(loadfile("tests/blacklist-regression.lua"))()
+assert(loadfile("tests/perf-body-regression.lua"))()
+assert(loadfile("tests/perf-rule-regression.lua"))()
 
 if failures == 0 then
     print(("OK   %d checks passed"):format(checks))
