@@ -1,0 +1,78 @@
+<p align="center">
+  <img src="waf/admin/inrowaf.svg" width="82" height="82" alt="">
+</p>
+<h1 align="center">InroWAF</h1>
+<p align="center">A Lua web application firewall for Nginx and OpenResty with a built-in dashboard.</p>
+<p align="center">
+  <a href="LICENSE"><img src="docs/assets/license.svg" alt="License MIT"></a>
+  <a href="docs/deployment.md"><img src="docs/assets/openresty.svg" alt="Server OpenResty"></a>
+  <a href="waf/"><img src="docs/assets/lua.svg" alt="Lua LuaJIT"></a>
+  <a href=".github/workflows/ci.yml"><img src="docs/assets/workflow.svg" alt="CI GitHub Actions"></a>
+</p>
+<p align="center"><a href="README.md">简体中文</a> · <strong>English</strong></p>
+
+<picture>
+  <source media="(max-width: 540px) and (prefers-color-scheme: dark)" srcset="docs/assets/dashboard-mobile-dark.png">
+  <source media="(max-width: 540px)" srcset="docs/assets/dashboard-mobile.png">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/dashboard-dark.png">
+  <img alt="InroWAF dashboard with traffic trends, blocks and rule hits from synthetic data" src="docs/assets/dashboard-light.png" width="100%">
+</picture>
+
+<p align="center">
+  <a href="docs/assets/dashboard-light.png">Light dashboard</a> ·
+  <a href="docs/assets/dashboard-dark.png">Dark dashboard</a> ·
+  <a href="docs/assets/rules.png">Rule simulator</a> ·
+  <a href="docs/assets/dashboard-mobile.png">Mobile view</a>
+</p>
+
+The console is in Simplified Chinese. Screenshots come from offline browser tests with synthetic traffic and example IP lists.
+
+## What you can do
+
+InroWAF checks requests inside Nginx workers. To investigate a false positive, find the matching rule in the attack log, test a single field in the simulator, then scope an exception to a rule, field and path. A single instance can run with local IP lists. Redis is optional.
+
+| Task | Features |
+| --- | --- |
+| Protect an application | Inspect URLs, query parameters, user agents, selected headers, cookies and request bodies. Choose observation or blocking mode. |
+| Handle traffic spikes | Limit request rates by source and URL, manage IP addresses and networks, apply temporary bans and optionally sync a blocklist from Redis. |
+| Investigate false positives | Search logs, simulate rule matches, look up rule IDs and define narrowly scoped exceptions. |
+| Monitor an instance | Review request trends, block rates and frequent rule matches in the console. Export metrics to Prometheus. |
+
+## Quick start
+
+### Run the offline checks
+
+From the project root, use Node.js 20+ and npm to install the test dependencies and run the rule and console checks. These tests require no running web server or credentials.
+
+```sh
+npm ci --prefix tests --ignore-scripts --no-fund --no-audit
+node tests/run.js
+node --test tests/admin-ui.test.js
+```
+
+With Google Chrome installed, run `node tests/admin-browser.js` to check six pages at four viewport widths. The [test guide](docs/testing.md) covers real HTTP requests, authenticated changes and Redis synchronization using disposable local instances.
+
+### Connect a test site
+
+1. Prepare OpenResty or a compatible Nginx build with Lua support. Set up working directories and administrator credentials using the [deployment guide](docs/deployment.md). Merge the WAF directives from [nginx.conf](nginx.conf) into your test site. Check that each application route reaches the access phase.
+2. Review [config.lua](waf/config.lua) and the [rule files](waf/wafconf/). Detection and blocking are enabled by default. Internal detection failures default to fail-open. To check for false positives first, set `Redirect=off` for the core detection path.
+3. Run `nginx -t` and `python3 deploy/check-config.py`. After startup, check readiness and rule counts at `/waf-status`, open `/waf-admin/` locally and inspect `/waf-metrics`.
+
+> **Check access controls before deployment.** The sample listens on HTTP port 80. Management and monitoring endpoints accept only IPv4 loopback connections. Restrict these paths at any upstream proxy. Use a controlled tunnel or a separate HTTPS endpoint for remote administration. The default inspection limit for ordinary request bodies is 256 KiB. The upload example enforces separate restrictions and `/myfiles/` permits anonymous downloads. Remove both routes if unused.
+
+## Guides and contributions
+
+The detailed guides are in Simplified Chinese. The diagrams and shell commands follow the project layout.
+
+- [Architecture and request flow](docs/architecture.md) covers worker responsibilities, list precedence and the order of checks.
+- [Operations](docs/operations.md) covers trusted proxies, rule updates, list synchronization, logging and recovery.
+- [Testing and benchmarks](docs/testing.md) includes dashboard traffic, list updates and long request fields.
+- [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security policy](SECURITY.md)
+
+Please report potential security issues privately. Do not include live requests, credentials or production logs in public issues.
+
+## Origins and licensing
+
+InroWAF grew from the code and filtering rules of [loveshell/ngx_lua_waf](https://github.com/loveshell/ngx_lua_waf). Thanks to loveshell and the upstream contributors. InroWAF is independently maintained. Subsequent work includes modular request inspection, rule exceptions, list synchronization, configurable failure handling, a management console and automated regression tests.
+
+The upstream code, filtering rules and project additions are available under the [MIT License](LICENSE). The bundled `lua-resty-redis` and `lua-resty-upload` modules retain their respective BSD 2-Clause licenses. See [third-party notices](THIRD_PARTY_NOTICES.md).

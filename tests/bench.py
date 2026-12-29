@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""对运行中的 ngx-lua-waf 实例做吞吐与延迟对照压测。
+"""对运行中的 InroWAF 实例做吞吐与延迟对照压测。
 
     WAF_URL=http://127.0.0.1:80 python3 tests/bench.py
     WAF_URL=... CONC=50 NUM=5000 python3 tests/bench.py

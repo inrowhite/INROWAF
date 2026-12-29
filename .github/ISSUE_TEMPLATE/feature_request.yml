@@ -1,0 +1,30 @@
+name: 改进建议
+description: 分享使用 InroWAF 时的需求或改进思路
+title: "[建议] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        欢迎分享你的使用场景，不必先想好实现方案。
+        标题、正文和附件都可能公开。请勿提供真实请求、日志、完整配置、凭据或内部地址。
+        如果建议源于潜在安全问题，请按项目根目录的 `SECURITY.md` 私下报告。
+  - type: textarea
+    id: context
+    attributes:
+      label: 使用场景
+      description: 你在做什么？当前流程在哪里遇到了困难？
+      placeholder: 例如，查看过去一周的趋势时，我想快速找到拦截次数最多的时间段。
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: 希望达到的效果
+      description: 说明希望完成的操作，以及怎样判断改进有效。
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 已尝试的方法或其他思路
+      description: 可选。现有办法有什么限制？是否有需要兼容的行为？

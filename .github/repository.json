@@ -1,0 +1,21 @@
+{
+  "name": "InroWAF",
+  "description": "🛡️ 基于 Nginx / OpenResty 和 Lua 的 Web 应用防火墙，内置可视化管理控制台、规则管理、自动封禁、Redis 同步与 Prometheus 监控。A Lua-based WAF for Nginx and OpenResty with a built-in management dashboard.",
+  "topics": [
+    "waf",
+    "web-application-firewall",
+    "web-security",
+    "nginx",
+    "openresty",
+    "lua",
+    "luajit",
+    "tengine",
+    "rate-limiting",
+    "ip-blacklist",
+    "application-security",
+    "dashboard",
+    "redis",
+    "prometheus"
+  ],
+  "social_preview": "docs/assets/social-preview.png"
+}

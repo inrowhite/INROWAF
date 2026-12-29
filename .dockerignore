@@ -35,6 +35,7 @@ waf/admin/*
 !waf/admin/api.lua
 !waf/admin/app.js
 !waf/admin/index.html
+!waf/admin/inrowaf.svg
 !waf/admin/style.css
 !waf/admin/ui-utils.js
 !waf/wafconf/

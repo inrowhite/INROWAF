@@ -1,5 +1,5 @@
 [Unit]
-Description=nginxwaf log monitor (observation mode)
+Description=InroWAF log monitor (observation mode)
 After=network-online.target
 Wants=network-online.target
 

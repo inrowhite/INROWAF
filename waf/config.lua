@@ -1,5 +1,5 @@
 -- config.lua
--- ngx-lua-waf 配置。
+-- InroWAF 配置。
 --
 -- 兼容性说明：
 --   1. 保留了旧版的全部配置项名（RulePath / attacklog / UrlDeny / CookieMatch / CCDeny ...），

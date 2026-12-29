@@ -429,7 +429,7 @@ def check_admin(results):
         results.skip("管理端认证、配置与上传回归", "未配置 WAF_ADMIN_PASS")
         return
 
-    for path in ["/waf-admin/", "/waf-admin/api?action=rules"]:
+    for path in ["/waf-admin/", "/waf-admin/inrowaf.svg", "/waf-admin/api?action=rules"]:
         code, _ = request("GET", path)
         results.check(f"{path} 未认证", code == 401, f"HTTP {code} (want 401)")
 
@@ -441,6 +441,13 @@ def check_admin(results):
                   status == 200 and bool(page) and
                   {"default-src 'self'", "script-src 'self'", "style-src 'self'",
                    "connect-src 'self'", "frame-ancestors 'none'"} <= directives, f"HTTP {status}")
+
+    results.check("控制台展示 InroWAF 品牌", b"InroWAF" in page and b"inrowaf.svg" in page)
+    icon_headers = {}
+    icon_status, icon = request("GET", "/waf-admin/inrowaf.svg", auth=True, response_headers=icon_headers)
+    results.check("控制台图标类型与内容", icon_status == 200 and
+                  icon_headers.get("content-type", "").split(";")[0] == "image/svg+xml" and
+                  b"<svg" in icon and b"InroWAF" in icon, f"HTTP {icon_status}")
 
     dash = admin_get("dashboard&window=1h")
     buckets, traffic = dash.get("buckets", []), dash.get("traffic", {})

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""检查 access 阶段 WAF 可能覆盖不到的 Nginx location。"""
+"""检查可能跳过 InroWAF 检测的 Nginx location。"""
 
 import argparse
 import os
@@ -183,7 +183,7 @@ def main():
         sys.stderr.write("!! %s\n" % warning)
     if warnings:
         return 1
-    print("Nginx WAF 接入检查通过")
+    print("InroWAF 接入检查通过")
     return 0
 
 

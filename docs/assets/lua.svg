@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="93" height="22" viewBox="0 0 93 22" role="img" aria-label="Lua LuaJIT">
+  <title>Lua LuaJIT</title>
+  <clipPath id="edges"><rect width="93" height="22" rx="5"/></clipPath>
+  <g clip-path="url(#edges)">
+    <path fill="#243751" d="M0 0h93v22H0z"/>
+    <path fill="#385298" d="M37 0h56v22H37z"/>
+  </g>
+  <g fill="white" text-anchor="middle" font-family="Verdana, DejaVu Sans, sans-serif" font-size="11">
+    <text x="18.5" y="15">Lua</text>
+    <text x="65" y="15">LuaJIT</text>
+  </g>
+</svg>

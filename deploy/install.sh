@@ -1,5 +1,5 @@
 #!/bin/sh
-# deploy/install.sh —— 把 WAF 安装到系统目录（需要 root）。
+# 将 InroWAF 安装到系统目录（需要 root）。
 # 只复制 WAF 代码和创建目录，不覆盖已有 nginx.conf；配置合并请人工完成。
 set -eu
 
@@ -17,7 +17,7 @@ id "$WAF_USER" >/dev/null 2>&1 || { echo "用户 $WAF_USER 不存在，请先创
 echo "==> 创建目录"
 mkdir -p "$WAF_DIR" "$LOG_DIR" "$UPLOAD_DIR"
 
-echo "==> 复制 WAF 代码到 $WAF_DIR"
+echo "==> 复制 InroWAF 代码到 $WAF_DIR"
 # 只安装发布文件，保留目标目录已有的认证、运行配置和封禁数据。
 mkdir -p "$WAF_DIR/lib" "$WAF_DIR/admin" "$WAF_DIR/wafconf"
 cp "$SRC/LICENSE" "$SRC/THIRD_PARTY_NOTICES.md" "$WAF_DIR/"
@@ -27,7 +27,7 @@ done
 for name in blacklist.lua body.lua core.lua dashboard.lua failure.lua ip.lua json.lua log.lua policy.lua rules.lua settings.lua stats.lua util.lua; do
     cp "$SRC/waf/lib/$name" "$WAF_DIR/lib/"
 done
-for name in api.lua app.js index.html style.css ui-utils.js; do
+for name in api.lua app.js index.html inrowaf.svg style.css ui-utils.js; do
     cp "$SRC/waf/admin/$name" "$WAF_DIR/admin/"
 done
 for name in args cookie hostwhitelist ipwhitelist ruleallowlist url user-agent; do

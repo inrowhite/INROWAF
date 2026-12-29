@@ -4,21 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
-<title>数据看板 · NGINX WAF</title>
-<link rel="stylesheet" href="style.css?v=20261229-2">
-<script src="ui-utils.js?v=20261229-2" defer></script>
-<script src="app.js?v=20261229-2" defer></script>
+<title>数据看板 · InroWAF</title>
+<link rel="icon" type="image/svg+xml" href="inrowaf.svg">
+<link rel="stylesheet" href="style.css?v=20261229-3">
+<script src="ui-utils.js?v=20261229-3" defer></script>
+<script src="app.js?v=20261229-3" defer></script>
 </head>
 <body>
 <div class="app">
   <aside class="sidebar">
     <div class="brand">
-      <svg width="36" height="40" viewBox="0 0 36 40" aria-hidden="true">
-        <path fill="#4ce1cf" d="M18 1 34 7v11c0 9-7 16-16 21C9 34 2 27 2 18V7Z"/>
-        <path fill="#17b9ad" d="M18 1 34 7v11c0 9-7 16-16 21Z"/>
-        <path fill="#122239" d="m8 13 5-2 9 10V9l5 2v16l-4 3-10-11v10l-5-5Z"/>
-      </svg>
-      <div><strong>NGINX WAF</strong><span>管理控制台</span></div>
+      <img src="inrowaf.svg" alt="" width="42" height="42" aria-hidden="true">
+      <div><strong>InroWAF</strong><span>管理控制台</span></div>
     </div>
     <nav class="nav" aria-label="控制台">
       <span class="nav-group">监控分析</span>
@@ -32,7 +29,7 @@
       <button class="nav-item" data-icon="settings" data-tab="settings">基础配置</button>
     </nav>
     <div class="sidebar-foot">
-      <div data-icon="server">ngx-lua-waf</div>
+      <div data-icon="server">管理接口</div>
       <span id="conn-status" class="status" role="status">未连接</span>
     </div>
   </aside>

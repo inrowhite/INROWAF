@@ -113,7 +113,8 @@ button:focus-visible, a:focus-visible, summary:focus-visible, [tabindex]:focus-v
   --focus: #78e2d7;
 }
 .brand { display: flex; gap: 12px; align-items: center; padding: 28px 22px 24px; }
-.brand strong { display: block; color: #fff; font-size: 18px; letter-spacing: .045em; line-height: 1.3; }
+.brand img { display: block; flex: none; }
+.brand strong { display: block; color: #fff; font-size: 21px; letter-spacing: -.025em; line-height: 1.25; font-weight: 700; }
 .brand span { color: #9dafc7; font-size: 12px; letter-spacing: .13em; }
 .nav { padding: 0 14px 20px; }
 .nav-group { display: block; margin: 24px 14px 10px; color: #8da3bf; font-size: 12px; letter-spacing: .07em; }
@@ -472,11 +473,11 @@ table.data { width: 100%; font-size: 13px; border-spacing: 0; }
   .app { display: block; }
   .sidebar { position: static; height: auto; flex-direction: row; align-items: center; padding: 8px 15px; gap: 12px; }
   .brand { padding: 0; }
-  .brand svg { width: 27px; height: 32px; }
+  .brand img { width: 30px; height: 30px; }
   .brand strong { white-space: nowrap; font-size: 14px; }
   .brand span, .nav-group, .sidebar-foot { display: none; }
   .nav { display: flex; margin-left: auto; padding: 0; }
-  .nav-item { justify-content: center; gap: 6px; margin: 0; font-size: 13px; padding: 10px; white-space: nowrap; }
+  .nav-item { justify-content: center; gap: 6px; margin: 0; font-size: 13px; padding: 10px 8px; white-space: nowrap; }
   .nav-item .icon { width: 16px; height: 16px; }
   .topbar { min-height: 65px; margin-bottom: 16px; }
   .rules-workspace { grid-template-columns: minmax(0, 1fr) 260px; }
@@ -507,7 +508,11 @@ table.data { width: 100%; font-size: 13px; border-spacing: 0; }
   .app { --gap: 12px; }
   .main { --gutter: 14px; }
   .sidebar { display: block; padding: 9px; }
-  .brand { display: none; }
+  .brand { gap: 7px; padding: 1px 5px 8px; }
+  .brand img { width: 24px; height: 24px; }
+  .brand strong { font-size: 16px; }
+  .brand > div { display: flex; align-items: center; gap: 10px; }
+  .brand span { display: inline; font-size: 11px; letter-spacing: .05em; }
   .nav { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px; }
   .nav-item { padding: 9px 3px; }
   .nav-item.is-dirty::after { margin-left: 0; }

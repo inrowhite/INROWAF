@@ -1,7 +1,7 @@
-# deploy/Dockerfile —— 多阶段构建：Tengine 2.3.3 + ngx_lua 0.10.20 + lua-resty-core + WAF
+# 使用 Tengine 2.3.3、ngx_lua 0.10.20 和 lua-resty-core 构建 InroWAF 镜像。
 #
-#   docker build -f deploy/Dockerfile -t ngx-lua-waf .
-#   docker run --rm -p 127.0.0.1:8080:80 ngx-lua-waf
+#   docker build -f deploy/Dockerfile -t inrowaf:local .
+#   docker run --rm -p 127.0.0.1:8080:80 inrowaf:local
 #
 # 说明：Tengine 2.3.3 自带的 ngx_lua 0.10.14 不支持 init_by_lua 里使用 ngx.re，
 # 会导致本项目的规则全部被剔除；这里显式换成 OpenResty 1.19.9.1 bundle 里的

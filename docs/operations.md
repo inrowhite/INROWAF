@@ -1,4 +1,4 @@
-# 运行维护
+# InroWAF 运行维护
 
 初装、目录权限及版本回退见[部署与升级](deployment.md)。以下示例从项目根目录执行，假定 Nginx 在本机 80 端口提供受限的监控入口。
 
@@ -26,7 +26,7 @@ python3 deploy/waf-report.py --minutes 60 --top 10 \
 
 [config.lua](../waf/config.lua) 提供默认值，规则目录的 `settings.conf` 按 `键=值` 覆盖可写项。无效项会告警并保留默认值。控制台保存设置会把当前有效配置写入文件，变更后应尽快复核并重载，防止后续保存覆盖尚未生效的改动。
 
-- `WafEnable=on` 开启检测。`Redirect=off` 进入观察模式，规则命中不触发 WAF 拦截和自动封禁。观察时保持 `attacklog=on`。Nginx 认证、限速、正文限制及独立值守程序仍可生效。
+- `WafEnable=on` 开启检测。`Redirect=off` 使核心检测进入观察模式，规则命中不触发核心检测的拦截和自动封禁。独立上传处理器仍会拒绝受限后缀，记录事件并按策略累计封禁计数。观察时保持 `attacklog=on`。Nginx 认证、限速、正文限制及独立值守程序仍可生效。
 - `FailureMode=open` 是默认异常策略，检测自身异常时放行。`closed` 返回 500。可在敏感的 `server` 或 `location` 用 `$waf_failure_mode` 单独指定。策略不处理 Nginx 配置错误、进程退出等启动故障。
 - 规则位于 `url`、`args`、`user-agent`、`cookie`。处理误报时先用脱敏样本在控制台模拟，核对命中规则和业务路径。模拟结果只覆盖选定字段。需要例外时，优先在 `ruleallowlist` 按 `规则ID|字段|路径` 精确限定，规则更新后复查 16 位十六进制 ID。路径末尾的 `*` 会扩展到整个前缀。
 - 精确 IP 白名单和 Host 白名单优先于黑名单，网段白名单在黑名单之后判断。慎用整站或大范围放行。设置、检测规则、白名单及规则例外变更后，执行 `sudo nginx -t && sudo nginx -s reload`，再核对运行状态。

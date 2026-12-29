@@ -1,4 +1,4 @@
-# 部署与升级
+# InroWAF 部署与升级
 
 本文使用 Linux 和仓库的默认目录。先在独立实例验收，再逐台接入流量。首次安装可选主机或容器。已有实例请直接看[升级与回滚](#升级与回滚)。
 
@@ -9,6 +9,8 @@
 从干净的发布目录部署。不要把本机生成的账户文件、名单、日志、密钥或备份带进源码包或镜像。发布源码、制作安装包和构建镜像时一并保留根目录的 [LICENSE](../LICENSE) 与 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)，以及所分发组件要求保留的声明。
 
 ## 主机安装
+
+> 运行安装脚本前，先核对日志、上传和规则目录。脚本会递归调整这三处的属主，并修改权限。即使未启用上传路由，脚本也会处理上传目录。请使用专用目录，避免影响共享文件。已有部署请先阅读下文的升级与回滚步骤。
 
 在项目根目录执行。示例使用已有的 `nginx` 用户和同名组。准备 Python 3、`curl` 和提供 `htpasswd` 的 `apache2-utils` 或 `httpd-tools`。
 
@@ -64,8 +66,8 @@ fi
 在包含许可文件的项目根目录构建。以下命令只将示例 HTTP 端口发布到宿主机回环地址，适合临时检查。
 
 ```sh
-docker build -f deploy/Dockerfile -t ngx-lua-waf:local .
-docker run --rm --name waf-local -p 127.0.0.1:8080:80 ngx-lua-waf:local
+docker build -f deploy/Dockerfile -t inrowaf:local .
+docker run --rm --name waf-local -p 127.0.0.1:8080:80 inrowaf:local
 ```
 
 [容器入口](../deploy/docker-entrypoint.sh) 在启动前执行 `nginx -t`。没有凭据文件且未提供初始密码时会创建空文件，管理台和上传无法认证。部署时优先只读挂载预先生成的 `admin.htpasswd`，核对容器内用户组的读取权限。已有文件不会被启动参数覆盖。
