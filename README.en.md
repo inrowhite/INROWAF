@@ -48,16 +48,20 @@ The simulator checks only the selected field. After saving, validate the configu
 
 ## Performance overhead
 
-We ran OpenResty 1.25.3.2 with one worker and 16 persistent connections on a single GitHub Actions Linux runner. Each of six rounds compared the same server with INROWAF absent and enabled, alternating which ran first. Throughput is the median in requests per second.
+We compared [b7ee46c](https://github.com/inrowhite/INROWAF/tree/b7ee46c772a14fc9fdf8563684bb0581745b55ab) with [def98be](https://github.com/inrowhite/INROWAF/tree/def98be1a6b3a5293ebe532d940c155f0825c719) on one GitHub Actions Linux runner. OpenResty 1.25.3.2 used one worker and 16 persistent connections. Throughput is the median of six rounds in requests per second.
 
-| Allowed request | No WAF | INROWAF | Throughput drop | Added P95 latency |
-| --- | ---: | ---: | ---: | ---: |
-| Plain GET | 72,076 | 18,471 | 74.4% | +0.825 ms |
-| GET with 5 parameters | 70,981 | 17,404 | 75.5% | +0.888 ms |
-| 4 KiB JSON POST | 28,599 | 8,106 | 71.7% | +1.474 ms |
-| 4 KiB Cookie | 41,536 | 11,614 | 72.0% | +1.127 ms |
+| Allowed request | No WAF¹ | Before | After | Change | Throughput loss¹ | Added P95¹ |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Plain GET | 112,006 | 27,120 | 31,207 | +15.1% | 72.1% | +0.390 ms |
+| GET with 5 parameters | 109,580 | 25,330 | 30,646 | +21.0% | 72.0% | +0.412 ms |
+| 4 KiB JSON POST | 38,533 | 13,032 | 14,448 | +10.9% | 62.5% | +0.805 ms |
+| 4 KiB Cookie | 59,747 | 17,214 | 19,358 | +12.5% | 67.6% | +0.662 ms |
 
-Both configurations read the request body and return a minimal response. INROWAF kept its detection rules and rate counters active, with higher rate limits in the temporary instance. These loopback measurements exclude TLS and upstream application time. The long fields contain repeated ASCII characters. Other inputs can have different costs. [Before and after, method and raw data](docs/testing.md#benchmark) · [Actions run](https://github.com/inrowhite/INROWAF/actions/runs/52459765019)
+¹ The no-WAF column shows the control for the newer build. Loss and added P95 latency use that control. Both the before and after columns have INROWAF enabled.
+
+The table shows the first run. On a second runner, plain GET throughput rose 26.9% and the five-parameter GET rose 38.9%. The supplemental workloads varied. Mixed traffic fell 1.5% in the first run and rose 9.9% in the repeat. Each comparison uses its own runner and baseline.
+
+Both configurations read the body and return a minimal response. Detection, statistics and CC counters stayed active. We raised the rate limits only in the temporary instance. The long fields use repeated ASCII characters. The test excludes TLS and upstream processing. [Eight workloads, tail latency and raw data](docs/testing.md#benchmark) · [Same-runner benchmark](https://github.com/inrowhite/INROWAF/actions/runs/52463795247) · [Repeat run](https://github.com/inrowhite/INROWAF/actions/runs/52465003133)
 
 ## Quick start
 

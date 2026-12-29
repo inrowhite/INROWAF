@@ -48,16 +48,20 @@ INROWAF 在 Nginx 工作进程内检查请求。规则匹配、限速和名单�
 
 ## 性能开销
 
-在同一台 GitHub Actions Linux 运行器上，使用 OpenResty 1.25.3.2、单个 worker 和 16 条长连接，交替测试未加载 WAF 和启用 INROWAF 两种配置。下表为六轮中位数，吞吐单位为请求/秒。
+在同一台 GitHub Actions Linux 运行器上对比 [b7ee46c](https://github.com/inrowhite/INROWAF/tree/b7ee46c772a14fc9fdf8563684bb0581745b55ab) 和 [def98be](https://github.com/inrowhite/INROWAF/tree/def98be1a6b3a5293ebe532d940c155f0825c719)。OpenResty 1.25.3.2 使用单个 worker、16 条长连接。表中吞吐为六轮中位数，单位为请求/秒。
 
-| 正常请求 | 未加载 WAF | 启用 INROWAF | 吞吐下降 | P95 延迟增量 |
-| --- | ---: | ---: | ---: | ---: |
-| 普通 GET | 72,076 | 18,471 | 74.4% | +0.825 ms |
-| GET，5 个参数 | 70,981 | 17,404 | 75.5% | +0.888 ms |
-| 4 KiB JSON POST | 28,599 | 8,106 | 71.7% | +1.474 ms |
-| 4 KiB Cookie | 41,536 | 11,614 | 72.0% | +1.127 ms |
+| 正常请求 | 未加载¹ | 优化前 | 优化后 | 吞吐变化 | 吞吐损耗¹ | P95 增量¹ |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 普通 GET | 112,006 | 27,120 | 31,207 | +15.1% | 72.1% | +0.390 ms |
+| GET，5 个参数 | 109,580 | 25,330 | 30,646 | +21.0% | 72.0% | +0.412 ms |
+| 4 KiB JSON POST | 38,533 | 13,032 | 14,448 | +10.9% | 62.5% | +0.805 ms |
+| 4 KiB Cookie | 59,747 | 17,214 | 19,358 | +12.5% | 67.6% | +0.662 ms |
 
-两组都读取请求体并返回极简响应。启用组保留检测规则和 CC 计数，在临时实例上调高限流阈值。长字段使用重复的 ASCII 字符。实际开销随请求内容和上游响应时间变化。[优化前后对比与原始数据](docs/testing.md#benchmark) · [Actions 实测记录](https://github.com/inrowhite/INROWAF/actions/runs/52459765019)
+¹ 未加载列取新版的对照组。吞吐损耗和 P95 增量均相对该组计算。优化前后两列均启用 INROWAF。
+
+表中为首次同机测试。在另一台运行器上完整复测，普通 GET 和带参 GET 的吞吐分别提高 26.9% 和 38.9%。补充负载的结果不一致，混合请求首测下降 1.5%，复测提高 9.9%。两次运行分别计算，未跨机器比较吞吐。
+
+两组都读取正文并返回极简响应。启用组保留检测、统计和 CC 计数，只在临时实例调高限速阈值。长字段使用重复 ASCII 字符，测试不含 TLS 和上游处理时间。[八种负载、尾延迟与原始数据](docs/testing.md#benchmark) · [同机实测](https://github.com/inrowhite/INROWAF/actions/runs/52463795247) · [独立复测](https://github.com/inrowhite/INROWAF/actions/runs/52465003133)
 
 ## 快速开始
 
