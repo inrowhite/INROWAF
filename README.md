@@ -46,6 +46,19 @@ INROWAF 在 Nginx 工作进程内检查请求。规则匹配、限速和名单�
 
 模拟器只检查选定字段。保存后先检查配置，再重载并等待旧工作进程退出。用完整请求复验正常搜索能通过，同时确认其他路径仍按预期拦截。详见[运行维护](docs/operations.md)。
 
+## 性能开销
+
+在同一台 GitHub Actions Linux 运行器上，使用 OpenResty 1.25.3.2、单个 worker 和 16 条长连接，交替测试未加载 WAF 和启用 INROWAF 两种配置。下表为六轮中位数，吞吐单位为请求/秒。
+
+| 正常请求 | 未加载 WAF | 启用 INROWAF | 吞吐下降 | P95 延迟增量 |
+| --- | ---: | ---: | ---: | ---: |
+| 普通 GET | 41,771 | 10,749 | 74.3% | +1.301 ms |
+| GET，5 个参数 | 40,004 | 10,460 | 73.9% | +1.354 ms |
+| 4 KiB JSON POST | 15,931 | 1,395 | 91.2% | +10.656 ms |
+| 4 KiB Cookie | 22,193 | 3,430 | 84.5% | +4.139 ms |
+
+两组都读取请求体并返回极简响应。启用组保留检测规则和 CC 计数，在临时实例上调高限流阈值。结果反映回环测试中的开销，实际业务还受 TLS、上游响应和请求内容影响。[测试方法与原始数据](docs/testing.md#benchmark) · [Actions 实测记录](https://github.com/inrowhite/INROWAF/actions/runs/52456829402)
+
 ## 快速开始
 
 ### 在本机试跑
@@ -72,7 +85,7 @@ node --test tests/admin-ui.test.js
 
 - [架构与请求流程](docs/architecture.md) 介绍组件关系、名单优先级和检测顺序。
 - [运行维护](docs/operations.md) 说明代理信任、规则生效、名单同步、日志和故障处理。
-- [测试与性能对照](docs/testing.md) 提供本地回归命令、看板并发与名单更新测试以及长字段基准。
+- [测试与性能对照](docs/testing.md) 包含 WAF 性能对照、回归命令、看板并发、名单更新及长字段基准。
 - [变更记录](CHANGELOG.md) · [参与贡献](CONTRIBUTING.md) · [私下报告安全问题](SECURITY.md)
 
 ## 来源与许可

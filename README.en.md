@@ -46,6 +46,19 @@ Suppose a rule blocks a legitimate search query. Find the match in the attack lo
 
 The simulator checks only the selected field. After saving, validate the configuration, reload Nginx and wait for the previous workers to exit. Replay complete requests to verify that the search succeeds and that other routes still block the expected cases. See the [operations guide](docs/operations.md).
 
+## Performance overhead
+
+We ran OpenResty 1.25.3.2 with one worker and 16 persistent connections on a single GitHub Actions Linux runner. Each of six rounds compared the same server with INROWAF absent and enabled, alternating which ran first. Throughput is the median in requests per second.
+
+| Allowed request | No WAF | INROWAF | Throughput drop | Added P95 latency |
+| --- | ---: | ---: | ---: | ---: |
+| Plain GET | 41,771 | 10,749 | 74.3% | +1.301 ms |
+| GET with 5 parameters | 40,004 | 10,460 | 73.9% | +1.354 ms |
+| 4 KiB JSON POST | 15,931 | 1,395 | 91.2% | +10.656 ms |
+| 4 KiB Cookie | 22,193 | 3,430 | 84.5% | +4.139 ms |
+
+Both configurations read the request body and return a minimal response. INROWAF kept its detection rules and rate counters active, with higher rate limits in the temporary instance. These loopback measurements exclude TLS and upstream application time. Results depend on the workload. [Method and raw data](docs/testing.md#benchmark) · [Actions run](https://github.com/inrowhite/INROWAF/actions/runs/52456829402)
+
 ## Quick start
 
 ### Run the offline checks
@@ -74,7 +87,7 @@ The detailed guides are in Simplified Chinese. The diagrams and shell commands f
 
 - [Architecture and request flow](docs/architecture.md) covers worker responsibilities, list precedence and the order of checks.
 - [Operations](docs/operations.md) covers trusted proxies, rule updates, list synchronization, logging and recovery.
-- [Testing and benchmarks](docs/testing.md) includes dashboard traffic, list updates and long request fields.
+- [Testing and benchmarks](docs/testing.md) covers the overhead comparison, dashboard traffic, list updates and long request fields.
 - [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security policy](SECURITY.md)
 
 Please report potential security issues privately. Do not include live requests, credentials or production logs in public issues.
