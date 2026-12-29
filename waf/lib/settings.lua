@@ -370,7 +370,7 @@ end
 -- 只写 schema 里的可写项，按 schema 顺序输出，便于人工阅读与 diff。
 function _M.save(path, values)
     local lines = {
-        "# InroWAF 在线配置",
+        "# INROWAF 在线配置",
         "# 由管理页面生成，也可手工编辑；修改后需 nginx -s reload 生效",
         "# 本文件是纯数据，不含任何 Lua 代码",
         "",

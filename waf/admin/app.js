@@ -1610,7 +1610,7 @@
     });
     $$('.panel').forEach((p) => p.classList.toggle('is-active', p.dataset.panel === tab));
     $('#page-title').textContent = TITLES[tab];
-    document.title = TITLES[tab] + ' · InroWAF';
+    document.title = TITLES[tab] + ' · INROWAF';
     $('#waf-mode').hidden = true;
     $('#dash-updated').hidden = tab !== 'dashboard';
     banner(null);

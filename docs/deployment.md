@@ -1,4 +1,4 @@
-# InroWAF 部署与升级
+# INROWAF 部署与升级
 
 本文使用 Linux 和仓库的默认目录。先在独立实例验收，再逐台接入流量。首次安装可选主机或容器。已有实例请直接看[升级与回滚](#升级与回滚)。
 
@@ -66,8 +66,8 @@ fi
 在包含许可文件的项目根目录构建。以下命令只将示例 HTTP 端口发布到宿主机回环地址，适合临时检查。
 
 ```sh
-docker build -f deploy/Dockerfile -t inrowaf:local .
-docker run --rm --name waf-local -p 127.0.0.1:8080:80 inrowaf:local
+docker build -f deploy/Dockerfile -t waf:INROWAF-local .
+docker run --rm --name waf-local -p 127.0.0.1:8080:80 waf:INROWAF-local
 ```
 
 [容器入口](../deploy/docker-entrypoint.sh) 在启动前执行 `nginx -t`。没有凭据文件且未提供初始密码时会创建空文件，管理台和上传无法认证。部署时优先只读挂载预先生成的 `admin.htpasswd`，核对容器内用户组的读取权限。已有文件不会被启动参数覆盖。

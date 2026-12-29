@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""InroWAF 巡检报表，汇总近期请求、拦截来源和命中规则。
+"""INROWAF 巡检报表，汇总近期请求、拦截来源和命中规则。
 
     python3 deploy/waf-report.py --minutes 60
     python3 deploy/waf-report.py --watch 30
@@ -121,7 +121,7 @@ def snapshot(args):
 
     blocked = sum(block_ip.values())
 
-    print(f"InroWAF 巡检  时间窗口: 最近 {args.minutes} 分钟  ({time.strftime('%Y-%m-%d %H:%M:%S')})")
+    print(f"INROWAF 巡检  时间窗口: 最近 {args.minutes} 分钟  ({time.strftime('%Y-%m-%d %H:%M:%S')})")
     print("=" * 78)
     print(f"请求总数 {fmt(total)}   被拦截 {fmt(blocked)}   拦截率 "
           f"{(blocked / total * 100 if total else 0):.2f}%")

@@ -1,7 +1,7 @@
 <p align="center">
-  <img src="waf/admin/inrowaf.svg" width="82" height="82" alt="">
+  <img src="waf/admin/INROWAF.svg" width="82" height="82" alt="">
 </p>
-<h1 align="center">InroWAF</h1>
+<h1 align="center">INROWAF</h1>
 <p align="center">运行在 Nginx 和 OpenResty 上的 Lua Web 应用防火墙，内置中文管理控制台。</p>
 <p align="center">
   <a href="LICENSE"><img src="docs/assets/license.svg" alt="License MIT"></a>
@@ -15,7 +15,7 @@
   <source media="(max-width: 540px) and (prefers-color-scheme: dark)" srcset="docs/assets/dashboard-mobile-dark.png">
   <source media="(max-width: 540px)" srcset="docs/assets/dashboard-mobile.png">
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/dashboard-dark.png">
-  <img alt="InroWAF 模拟数据看板，展示请求趋势、拦截量和命中规则" src="docs/assets/dashboard-light.png" width="100%">
+  <img alt="INROWAF 模拟数据看板，展示请求趋势、拦截量和命中规则" src="docs/assets/dashboard-light.png" width="100%">
 </picture>
 
 <p align="center">
@@ -29,7 +29,7 @@
 
 ## 可以用它做什么
 
-InroWAF 在 Nginx 的请求处理阶段检查流量。遇到误报时，可以从日志找到命中规则，在控制台模拟单个字段的匹配结果，再按规则、字段和路径设置例外。Redis 为可选组件，单机部署可以直接使用本地名单。
+INROWAF 在 Nginx 的请求处理阶段检查流量。遇到误报时，可以从日志找到命中规则，在控制台模拟单个字段的匹配结果，再按规则、字段和路径设置例外。Redis 为可选组件，单机部署可以直接使用本地名单。
 
 | 场景 | 可用功能 |
 | --- | --- |
@@ -69,6 +69,6 @@ node --test tests/admin-ui.test.js
 
 ## 来源与许可
 
-InroWAF 基于 [loveshell/ngx_lua_waf](https://github.com/loveshell/ngx_lua_waf) 的代码与过滤规则发展而来，现独立维护。感谢 loveshell 和上游贡献者。后续工作涵盖模块化请求检测、规则例外、名单同步、故障策略、可视化控制台及自动回归。
+INROWAF 基于 [loveshell/ngx_lua_waf](https://github.com/loveshell/ngx_lua_waf) 的代码与过滤规则发展而来，现独立维护。感谢 loveshell 和上游贡献者。后续工作涵盖模块化请求检测、规则例外、名单同步、故障策略、可视化控制台及自动回归。
 
 上游代码、过滤规则及本项目新增代码采用 [MIT 许可](LICENSE)。随附的 `lua-resty-redis` 和 `lua-resty-upload` 各自采用 BSD 两条款许可，详见[来源与第三方许可](THIRD_PARTY_NOTICES.md)。

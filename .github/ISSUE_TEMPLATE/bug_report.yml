@@ -1,5 +1,5 @@
 name: 一般故障
-description: 报告 InroWAF 使用中遇到的非安全问题
+description: 报告 INROWAF 使用中遇到的非安全问题
 title: "[故障] "
 body:
   - type: markdown
@@ -12,7 +12,7 @@ body:
     id: version
     attributes:
       label: 版本和运行环境
-      description: 写明 InroWAF 版本或提交，以及相关的系统、浏览器或 Nginx 和 Lua 版本。不确定时可写“未知”。
+      description: 写明 INROWAF 版本或提交，以及相关的系统、浏览器或 Nginx 和 Lua 版本。不确定时可写“未知”。
     validations:
       required: true
   - type: textarea

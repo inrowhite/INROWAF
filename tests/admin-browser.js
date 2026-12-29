@@ -12,7 +12,7 @@ const base = 'https://waf.test/waf-admin/';
 const shots = process.env.WAF_SCREENSHOT_DIR;
 const nginx = fs.readFileSync(path.join(root, 'nginx.conf'), 'utf8');
 const csp = nginx.match(/add_header\s+Content-Security-Policy\s+"(default-src [^"]+)"/)[1];
-const assets = new Map(['index.html', 'style.css', 'app.js', 'ui-utils.js', 'inrowaf.svg'].map(name =>
+const assets = new Map(['index.html', 'style.css', 'app.js', 'ui-utils.js', 'INROWAF.svg'].map(name =>
   [base + (name === 'index.html' ? '' : name), path.join(root, 'waf/admin', name)]));
 
 const ips = ['203.0.113.42', '198.51.100.16', '192.0.2.87', '203.0.113.109', '2001:db8:1:2::17'];
@@ -138,7 +138,7 @@ async function check(browser, width, height) {
       assert.ok(box && box.x >= 0 && box.y >= 0 && box.x + box.width <= width && box.y + box.height <= height,
         width + 'px 品牌名及图标应完整显示在首屏');
     }
-    assert.equal((await label.innerText()).trim(), 'InroWAF');
+    assert.equal((await label.innerText()).trim(), 'INROWAF');
     const image = await logo.evaluate(async img => {
       await img.decode();
       return { src: img.currentSrc, width: img.naturalWidth, height: img.naturalHeight };
@@ -147,13 +147,13 @@ async function check(browser, width, height) {
     const favicon = await $('link[rel~="icon"]').evaluate(link => link.href);
     for (const src of [image.src, favicon]) {
       const { origin, pathname } = new URL(src);
-      assert.equal(origin + pathname, base + 'inrowaf.svg');
+      assert.equal(origin + pathname, base + 'INROWAF.svg');
     }
   }
 
   async function verify(name, ready) {
     await $(ready).first().waitFor();
-    assert.match(await page.title(), /\bInroWAF\b/, name + ' 页面标题应包含 InroWAF');
+    assert.match(await page.title(), /\bINROWAF\b/, name + ' 页面标题应包含 INROWAF');
     if (name === 'dashboard' || name === 'dashboard-dark') await verifyBrand();
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     assert.ok(overflow <= 0, width + 'px ' + name + ' 横向溢出 ' + overflow + 'px');

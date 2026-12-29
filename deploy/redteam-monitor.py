@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""InroWAF 日志持续监测与可选的自动响应。
+"""INROWAF 日志持续监测与可选的自动响应。
 
 每轮：
   1. 扫描最近 N 分钟的 access.log / attack.log；

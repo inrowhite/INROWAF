@@ -2,7 +2,7 @@
 
 ## ngx_lua_waf
 
-InroWAF 基于 [loveshell/ngx_lua_waf](https://github.com/loveshell/ngx_lua_waf) 的 Lua WAF 代码与过滤规则发展而来。上游版权声明为 `Copyright (c) 2013- loveshell`，采用 [MIT 许可](https://github.com/loveshell/ngx_lua_waf#copyright)。完整许可见 [LICENSE](LICENSE)。
+INROWAF 基于 [loveshell/ngx_lua_waf](https://github.com/loveshell/ngx_lua_waf) 的 Lua WAF 代码与过滤规则发展而来。上游版权声明为 `Copyright (c) 2013- loveshell`，采用 [MIT 许可](https://github.com/loveshell/ngx_lua_waf#copyright)。完整许可见 [LICENSE](LICENSE)。
 
 本项目独立维护，调整了检测流程、规则管理、运行状态与日志处理，并增加了管理控制台和自动回归测试。未能确定最初引入的具体上游提交。
 

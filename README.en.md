@@ -1,7 +1,7 @@
 <p align="center">
-  <img src="waf/admin/inrowaf.svg" width="82" height="82" alt="">
+  <img src="waf/admin/INROWAF.svg" width="82" height="82" alt="">
 </p>
-<h1 align="center">InroWAF</h1>
+<h1 align="center">INROWAF</h1>
 <p align="center">A Lua web application firewall for Nginx and OpenResty with a built-in dashboard.</p>
 <p align="center">
   <a href="LICENSE"><img src="docs/assets/license.svg" alt="License MIT"></a>
@@ -15,7 +15,7 @@
   <source media="(max-width: 540px) and (prefers-color-scheme: dark)" srcset="docs/assets/dashboard-mobile-dark.png">
   <source media="(max-width: 540px)" srcset="docs/assets/dashboard-mobile.png">
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/dashboard-dark.png">
-  <img alt="InroWAF dashboard with traffic trends, blocks and rule hits from synthetic data" src="docs/assets/dashboard-light.png" width="100%">
+  <img alt="INROWAF dashboard with traffic trends, blocks and rule hits from synthetic data" src="docs/assets/dashboard-light.png" width="100%">
 </picture>
 
 <p align="center">
@@ -29,7 +29,7 @@ The console is in Simplified Chinese. Screenshots come from offline browser test
 
 ## What you can do
 
-InroWAF checks requests inside Nginx workers. To investigate a false positive, find the matching rule in the attack log, test a single field in the simulator, then scope an exception to a rule, field and path. A single instance can run with local IP lists. Redis is optional.
+INROWAF checks requests inside Nginx workers. To investigate a false positive, find the matching rule in the attack log, test a single field in the simulator, then scope an exception to a rule, field and path. A single instance can run with local IP lists. Redis is optional.
 
 | Task | Features |
 | --- | --- |
@@ -73,6 +73,6 @@ Please report potential security issues privately. Do not include live requests,
 
 ## Origins and licensing
 
-InroWAF grew from the code and filtering rules of [loveshell/ngx_lua_waf](https://github.com/loveshell/ngx_lua_waf). Thanks to loveshell and the upstream contributors. InroWAF is independently maintained. Subsequent work includes modular request inspection, rule exceptions, list synchronization, configurable failure handling, a management console and automated regression tests.
+INROWAF grew from the code and filtering rules of [loveshell/ngx_lua_waf](https://github.com/loveshell/ngx_lua_waf). Thanks to loveshell and the upstream contributors. INROWAF is independently maintained. Subsequent work includes modular request inspection, rule exceptions, list synchronization, configurable failure handling, a management console and automated regression tests.
 
 The upstream code, filtering rules and project additions are available under the [MIT License](LICENSE). The bundled `lua-resty-redis` and `lua-resty-upload` modules retain their respective BSD 2-Clause licenses. See [third-party notices](THIRD_PARTY_NOTICES.md).

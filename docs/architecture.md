@@ -1,6 +1,6 @@
-# InroWAF 运行架构
+# INROWAF 运行架构
 
-InroWAF 在 Nginx worker 内执行。业务请求进入 `access` 阶段后，由 [waf.lua](../waf/waf.lua) 调用 [core.lua](../waf/lib/core.lua)。规则匹配和黑名单查询在本机完成，请求无需等待 Redis 响应。
+INROWAF 在 Nginx worker 内执行。业务请求进入 `access` 阶段后，由 [waf.lua](../waf/waf.lua) 调用 [core.lua](../waf/lib/core.lua)。规则匹配和黑名单查询在本机完成，请求无需等待 Redis 响应。
 
 ## 组件与数据流
 
