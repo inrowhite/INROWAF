@@ -19,26 +19,57 @@ def request(port, path, env=None):
     try:
         client.request("GET", path, headers=headers)
         response = client.getresponse()
-        return response.status, response.read()
+        return response.status, response.read(), response.getheader("X-CI-Worker")
     finally:
         client.close()
 
 
 def dashboard(port, env):
-    code, data = request(port, "/waf-admin/api?action=dashboard&window=1h", env)
+    code, data, _ = request(port, "/waf-admin/api?action=dashboard&window=1h", env)
     assert code == 200 and json.loads(data)["ok"]
     return json.loads(data)
 
 
+def worker_status(port):
+    code, body, pid = request(port, "/waf-status")
+    if code != 200 or not pid or not pid.isdecimal():
+        raise AssertionError(f"无法确认状态端点的 worker，HTTP {code}，PID={pid!r}")
+    return int(pid), json.loads(body)
+
+
 def reload_until(proc, port, env, expected):
+    # ci-nginx.conf 固定一个 worker。新进程能响应时，旧进程可能仍在接收新连接。
+    old, _ = worker_status(port)
+    exited = Path(env["WAF_CI_DIR"]) / "logs" / f"worker-{old}.exited"
+    exited.unlink(missing_ok=True)  # PID 可能在不同轮次复用
     subprocess.run(proc.args + ["-s", "reload"], cwd=env["WAF_CI_DIR"], env=env,
                    check=True, timeout=10)
-    for _ in range(100):
-        time.sleep(.1)
-        s = get_status(port)
-        if all(s[k] == v for k, v in expected.items()):
-            return
-    raise AssertionError(f"重载未生效 {expected}，最后读到 {s}")
+    started = time.monotonic()
+    overlap = False
+    while True:
+        if proc.poll() is not None:
+            raise RuntimeError(f"重载期间 OpenResty 退出，退出码 {proc.returncode}")
+        pid, status = worker_status(port)
+        matches = all(status[k] == v for k, v in expected.items())
+        drained = exited.is_file()
+        if pid != old and matches:
+            if drained:
+                print(f"[ OK ] worker {old} -> {pid}，旧进程已退出，"
+                      f"重载耗时 {time.monotonic() - started:.3f}s，提前读到新状态={overlap}")
+                return pid
+            overlap = True
+        if time.monotonic() - started >= 10:
+            raise AssertionError(f"重载超时，旧 PID={old}，退出标记={drained}，"
+                                 f"当前 PID={pid}，预期 {expected}，实际 {status}")
+        time.sleep(.05)
+
+
+def check_response(port, path, expected_code, expected_worker):
+    # 仅同步重载生命周期。业务请求只发送一次，响应或处理进程不符立刻失败。
+    code, _, pid = request(port, path)
+    if code != expected_code or pid != str(expected_worker):
+        raise AssertionError(f"预期 HTTP {expected_code} / worker {expected_worker}，"
+                             f"实际 HTTP {code} / worker {pid}")
 
 
 def main():
@@ -57,7 +88,7 @@ def main():
             keys = ("WafEnable", "Redirect", "attacklog")
             settings = "".join(f"{k}={'on' if v else 'off'}\n" for k, v in zip(keys, states.values()))
             (rules / "settings.conf").write_text(settings + "log_flush_interval=1\n", "utf-8")
-            reload_until(proc, port, env, dict(states, ready=1, degraded=0))
+            worker = reload_until(proc, port, env, dict(states, ready=1, degraded=0))
             before = dashboard(port, env)
             assert all(before["waf"][k] == bool(v) for k, v in states.items())
             metrics = request(port, "/waf-metrics")[1].decode().splitlines()
@@ -66,7 +97,7 @@ def main():
             _, method, path, _, _, code = DENY_CASES[0]
             assert method == "GET" and code == 403
             block = enabled and redirect
-            assert request(port, path)[0] == (code if block else 200)
+            check_response(port, path, code if block else 200, worker)
             time.sleep(1.4)
             after = dashboard(port, env)
             assert after["traffic"]["blocked"] - before["traffic"]["blocked"] == block

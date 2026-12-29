@@ -29,14 +29,22 @@ The console is in Simplified Chinese. Screenshots come from offline browser test
 
 ## What you can do
 
-INROWAF checks requests inside Nginx workers. To investigate a false positive, find the matching rule in the attack log, test a single field in the simulator, then scope an exception to a rule, field and path. A single instance can run with local IP lists. Redis is optional.
+INROWAF checks requests inside Nginx workers. Rule matching, rate limiting and IP lookups run locally. A single instance can use local lists. Multiple instances can periodically pull blocklist entries from the same Redis set.
 
-| Task | Features |
+| Feature | Behavior |
 | --- | --- |
-| Protect an application | Inspect URLs, query parameters, user agents, selected headers, cookies and request bodies. Choose observation or blocking mode. |
-| Handle traffic spikes | Limit request rates by source and URL, manage IP addresses and networks, apply temporary bans and optionally sync a blocklist from Redis. |
-| Investigate false positives | Search logs, simulate rule matches, look up rule IDs and define narrowly scoped exceptions. |
-| Monitor an instance | Review request trends, block rates and frequent rule matches in the console. Export metrics to Prometheus. |
+| Request inspection | Check URLs, query parameters, user agents, cookies and selected headers. Inspect forms, JSON (including `+json`), multipart fields and text. Limit field counts and JSON nesting depth. |
+| Rate limiting | Track requests from each IP to one URL and across all URLs. The defaults are 100 and 500 requests per 60 seconds respectively. Each limit is configurable. |
+| IP lists and temporary bans | Match IPv4 and IPv6 addresses, CIDR networks and IPv4 ranges. By default, more than 10 counted attacks in 60 seconds trigger a 20-second ban. Repeated bans in the same one-hour window double in length up to one hour. |
+| False positive handling | Scope an exception to a rule ID, a request field and an exact path or path prefix. |
+| Monitoring | Review traffic trends, block rates and frequent rule matches. Export metrics for degraded rule sets, regex errors, dropped logs and failed Redis syncs to Prometheus. |
+| Internal failures | Detection failures default to fail-open. For sensitive routes, set `$waf_failure_mode` to `closed` in a `server` or `location` block to return HTTP 500 on an internal failure. |
+
+### Investigate a false positive
+
+Suppose a rule blocks a legitimate search query. Find the match in the attack log and use the [rule simulator](docs/assets/rules.png) to check a sanitized field value and identify the rule. Scope the exception to that rule ID, the `args` field and the exact search path. Other rules and paths remain protected.
+
+The simulator checks only the selected field. After saving, validate the configuration, reload Nginx and wait for the previous workers to exit. Replay complete requests to verify that the search succeeds and that other routes still block the expected cases. See the [operations guide](docs/operations.md).
 
 ## Quick start
 
