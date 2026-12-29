@@ -154,6 +154,9 @@ end
 local decode_value
 
 local function skip_ws(s, i)
+    -- 紧凑 JSON 的分隔符之间通常没有空白，直接检查当前字节。
+    local b = s:byte(i)
+    if b ~= 32 and b ~= 9 and b ~= 13 and b ~= 10 then return i end
     local _, e = s:find("^[ \t\r\n]*", i)
     return e + 1
 end
@@ -291,13 +294,13 @@ decode_value = function(s, i)
         return decode_string(s, i + 1)
     end
 
-    if s:sub(i, i + 3) == "true" then
+    if c == "t" and s:sub(i, i + 3) == "true" then
         return true, i + 4
     end
-    if s:sub(i, i + 4) == "false" then
+    if c == "f" and s:sub(i, i + 4) == "false" then
         return false, i + 5
     end
-    if s:sub(i, i + 3) == "null" then
+    if c == "n" and s:sub(i, i + 3) == "null" then
         return _M.null, i + 4
     end
 

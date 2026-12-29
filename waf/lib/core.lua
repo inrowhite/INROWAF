@@ -29,6 +29,7 @@ local cfg
 local raw
 local opts = {}
 local url_rules, args_rules, ua_rules, cookie_rules
+local ua_filter
 local rule_policy
 local ip_white_exact, ip_white_broad, host_white
 local proxy_white
@@ -45,21 +46,21 @@ local degraded_reason = nil
 -- 规则例外
 ------------------------------------------------------------------------
 
--- 只在配置了例外时保存规范化路径，命中后再按 ID、字段和路径判断。
+-- 只有实际命中时才读取规范化路径，仍按 ID、字段和当前请求路径判断。
 local policy_checks = {}
 for _, field in ipairs({"url", "args", "cookie", "user-agent", "header", "post-body"}) do
     policy_checks[field] = function(_, rule_id)
-        return policy.allows(rule_policy, rule_id, field, ngx.ctx.waf_path or ngx.var.uri or "")
+        return policy.allows(rule_policy, rule_id, field, ngx.var.uri or "")
     end
 end
 
 local function match_rules(field, obj, subject)
     local check = rule_policy and rule_policy.total > 0 and policy_checks[field] or nil
-    local hit, rule, id = rules.match(obj, subject, check)
+    local hit, rule, id, excluded = rules.match(obj, subject, check)
     if hit and id then
         rule = "[" .. id .. "] " .. rule
     end
-    return hit, rule, id
+    return hit, rule, id, excluded
 end
 
 
@@ -213,7 +214,11 @@ _M.block = block
 ------------------------------------------------------------------------
 
 --- 白/黑名单。返回 true 表示已由名单裁决，无需继续检测。
-local function check_lists(ip, ip_int)
+local function check_lists(ip)
+    local ip_int
+    if ip_white_exact or ip_white_broad then
+        ip_int = ipmod.v4_to_int(ip)
+    end
     if ip_white_exact and ipmod.matcher_match(ip_white_exact, ip, ip_int) then
         return true
     end
@@ -301,6 +306,9 @@ end
 local function check_ua(uri)
     local ua = ngx.var.http_user_agent
     if not ua or ua == "" then
+        return false
+    end
+    if ua_filter and not rules.ua_possible(ua_filter, ua) then
         return false
     end
 
@@ -431,7 +439,6 @@ end
 local function inspect()
     local ctx = ngx.ctx
     local ip = client_ip(ctx)
-    local ip_int = ipmod.v4_to_int(ip)
 
     -- 一次客户端请求只计一次：nginx 的 index 指令会触发内部 redirect
     -- （/ -> /index.html），access 阶段会再跑一遍。实测 ngx.ctx 在内部
@@ -443,7 +450,7 @@ local function inspect()
         statsmod.hit()
     end
 
-    if check_lists(ip, ip_int) then
+    if check_lists(ip) then
         return
     end
     if check_scanners() then
@@ -452,9 +459,6 @@ local function inspect()
     -- request_uri 保留原始查询串，供 CC、URL 检测和日志共用。
     -- 其余值在对应检查中只读一次，不为每个请求新建字段表。
     local uri = ngx.var.request_uri or ""
-    if rule_policy.total > 0 then
-        ctx.waf_path = ngx.var.uri or ""
-    end
     if check_cc(ip, uri) then
         return
     end
@@ -530,7 +534,7 @@ local function split_ip_whitelist(name)
         end
     end
 
-    return ipmod.build(exact), ipmod.build(broad)
+    return #exact > 0 and ipmod.build(exact) or nil, #broad > 0 and ipmod.build(broad) or nil
 end
 
 
@@ -597,6 +601,7 @@ function _M.init(config)
         args_rules = compile_rules("args")
         ua_rules = compile_rules("user-agent")
         cookie_rules = compile_rules("cookie")
+        ua_filter = opts.header and rules.ua_filter(ua_rules, args_rules) or nil
 
         ip_white_exact, ip_white_broad = split_ip_whitelist("ipwhitelist")
         host_white = rules.compile(rules.load(cfg.rulepath, "hostwhitelist"), "host")

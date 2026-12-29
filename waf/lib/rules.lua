@@ -25,56 +25,60 @@ for _, prefix in ipairs({ ";", " " }) do
     end
 end
 
+-- 已核对的规则中只有这一条能匹配纯非 ASCII 字节。复用原式，保留字节级检查。
+local OVERLONG = [=[%(c0|c1)%|%e0%8|%f0%8|[\xc0-\xc1]|\xe0[\x80-\x9f]|\xf0[\x80-\x8f]]=]
+local ASCII_OR_OVERLONG = [=[[\x00-\x7f]|]=] .. OVERLONG
+
 -- 先排除确定不匹配的情形。只接受逐条核对过的完整 PCRE 原文，
 -- 不推断自定义表达式，也不用哈希判断相等。任意一条不在表内就整组回到原逻辑。
--- 每行列出任意匹配必含的片段（多个片段之间为“或”），包括所有可选分支。
--- 这里只判断是否需要运行原正则，绝不按片段直接拦截或裁决例外。
--- 数组部分用于长字段，HIGH、NUMBER 在 SIGNAL 中先处理。
--- 短字段默认复用数组。对常见的括号、分号等，short 列出更精确的必要片段。
-local HIGH = {}    -- 非 ASCII 字节
-local NUMBER = {}  -- 冒号后跟数字
+-- 数组列出短字段必含的片段（或关系）。long 是长字段必含的 PCRE 子模式，
+-- 省略时直接使用该条原文。两者都只能排除未命中，不能据此拦截或裁决例外。
+-- 以符号开头的模式和单词分组，减少普通字母触发的分支尝试。只有两组另有前提：
+-- sql 必须包含 select，comparison 必须包含等号。
 local required = {
-    [ [=[\.\./]=] ] = { ".." },
-    [ [=[\:\$]=] ] = { "$" },
-    [ [=[\$\{]=] ] = { "$" },
-    [ [=[select.+(from|limit)]=] ] = { "select" },
-    [ [=[(?:(union(.*?)select))]=] ] = { "union" },
-    [ [=[\bhaving\b\s*[(\d]]=] ] = { "having" },
-    [ [=[sleep\((\s*)(\d*)(\s*)\)]=] ] = { "sleep" },
-    [ [=[(?:(?:current_)user|database|schema|connection_id)\s*\(]=] ] = { "(",
-        short = { "user", "database", "schema", "connection_id" } },
-    [ [=[(?:etc\/\W*passwd)]=] ] = { "etc/" },
-    [ [=[group\s+by.+\(]=] ] = { "group" },
-    [ [=[(?:define|eval|file_get_contents|include|require|require_once|shell_exec|phpinfo|system|passthru|preg_\w+|execute|echo|print|print_r|var_dump|(fp)open|showmodaldialog)\(]=] ] = { "(",
-        short = { "define", "eval", "file_get_contents", "include", "require", "shell_exec",
-                  "phpinfo", "system", "passthru", "preg_", "execute", "echo(", "print",
-                  "var_dump", "fpopen", "showmodaldialog" } },
-    [ [=[java\.lang]=] ] = { "java.lang" },
-    [ [=[\<(iframe|script|body|img|layer|div|meta|style|base|object|input)]=] ] = { "<" },
-    [ [=[\b(?:alert|confirm|prompt)[\s/*]*(?:/\*[^*/]{0,500}\*/[\s/*]*){0,64}\(]=] ] = { "lert", "confirm", "prompt" },
-    [ [=[<(?:svg|math|details)(?:[\s/>])]=] ] = { "<" },
-    [ [=[\bon(?:error|load|click|toggle|animationstart|animationend|transitionend|mouseover|focus)\s*=]=] ] = { "onerror", "onload", "onclick", "ontoggle", "onanimation", "ontransition", "onmouseover", "onfocus" },
+    [ [=[\.\./]=] ] = { "..", long = [[\.\.]] },
+    [ [=[\:\$]=] ] = { "$", long = [[\$]] },
+    [ [=[\$\{]=] ] = { "$", long = [[\$]] },
+    [ [=[select.+(from|limit)]=] ] = { "select", long = "from|limit", bucket = "sql" },
+    [ [=[(?:(union(.*?)select))]=] ] = { "union", long = "union", bucket = "sql" },
+    [ [=[\bhaving\b\s*[(\d]]=] ] = { "having", long = "having", bucket = "words" },
+    [ [=[sleep\((\s*)(\d*)(\s*)\)]=] ] = { "sleep", long = [[\(]] },
+    [ [=[(?:(?:current_)user|database|schema|connection_id)\s*\(]=] ] = {
+        "user", "database", "schema", "connection_id", long = [[\(]] },
+    [ [=[(?:etc\/\W*passwd)]=] ] = { "etc/", long = "passwd", bucket = "words" },
+    [ [=[group\s+by.+\(]=] ] = { "group", long = [[\(]] },
+    [ [=[(?:define|eval|file_get_contents|include|require|require_once|shell_exec|phpinfo|system|passthru|preg_\w+|execute|echo|print|print_r|var_dump|(fp)open|showmodaldialog)\(]=] ] = {
+        "define", "eval", "file_get_contents", "include", "require", "shell_exec",
+        "phpinfo", "system", "passthru", "preg_", "execute", "echo(", "print",
+        "var_dump", "fpopen", "showmodaldialog", long = [[\(]] },
+    [ [=[java\.lang]=] ] = { "java.lang", long = [[\.lang]] },
+    [ [=[\<(iframe|script|body|img|layer|div|meta|style|base|object|input)]=] ] = { "<", long = "<" },
+    [ [=[\b(?:alert|confirm|prompt)[\s/*]*(?:/\*[^*/]{0,500}\*/[\s/*]*){0,64}\(]=] ] = { "lert", "confirm", "prompt", long = [[\(]] },
+    [ [=[<(?:svg|math|details)(?:[\s/>])]=] ] = { "<", long = "<" },
+    [ [=[\bon(?:error|load|click|toggle|animationstart|animationend|transitionend|mouseover|focus)\s*=]=] ] = {
+        "onerror", "onload", "onclick", "ontoggle", "onanimation", "ontransition", "onmouseover", "onfocus",
+        bucket = "comparison" },
     -- 两个分支都必须出现 or 或 and，后者取后缀 nd。
-    [ [=[(\b(or|and)\b\s+['"]?\d+['"]?\s*=\s*['"]?\d+|['"]\s*(or|and)\s+['"]?\w+['"]?\s*=\s*['"]?\w+)]=] ] = { "or", "nd",
-        short = { "or ", "nd " } },  -- 两个分支的连接词后都要求空白
-    [ [=[['"]\s*(--|#|/\*)]=] ] = { "--", "#", "/*" },
-    [ [=[;\s*(select|insert|update|delete|drop|alter|create|exec|execute|declare)\b]=] ] = { ";",
-        short = { "select", "insert", "update", "delete", "drop", "alter", "create", "exec", "declare" } },
-    [ [=[\b(waitfor\s+delay|pg_sleep|benchmark)\s*[('"]]=] ] = { "waitfor", "pg_sleep", "benchmark" },
-    [ [=[(\{\{[^{}]{1,120}\}\}|\{%[^{}]{1,120}%\}|<%=[^%]{1,120}%>)]=] ] = { "{{", "%" },
-    [ [=[(class\.module\.classLoader|jndi:(ldap|rmi|dns|iiop))]=] ] = { "class.module", "jndi:" },
-    [ [=[(rO0AB|O:\d+:"|a:\d+:\{)]=] ] = { "ro0ab", NUMBER, short = { "ro0ab", "o:", "a:" } },
-    [ [[\b(php|phar|expect|zip)://]] ] = { [[://]], short = { [[php://]], [[phar://]], [[expect://]], [[zip://]] } },
-    [ [=[(%0d%0a|%0a|%0d)\s*(set-cookie|location|content-type|content-length|http/)]=] ] = { "%" },
-    [ [=[\.\.[\\/]]=] ] = { ".." },
-    [ [=[(win\.ini|boot\.ini)]=] ] = { ".ini" },
-    [ [=[(;|\||&&|\|\|)\s*(cat|ls|id|whoami|uname|pwd|wget|curl|nc|bash|sh|chmod|rm)\b]=] ] = { ";", "|", "&&", short = commands },
-    [ [=[`\s*(cat|ls|id|whoami|uname|wget|curl|nc|bash|sh|rm)\b[^`]*`]=] ] = { "`" },
-    [ [=[%(c0|c1)%|%e0%8|%f0%8|[\xc0-\xc1]|\xe0[\x80-\x9f]|\xf0[\x80-\x8f]]=] ] = { "%", HIGH },
+    [ [=[(\b(or|and)\b\s+['"]?\d+['"]?\s*=\s*['"]?\d+|['"]\s*(or|and)\s+['"]?\w+['"]?\s*=\s*['"]?\w+)]=] ] = {
+        "or ", "nd ", long = [[(?:or|nd)\s]], bucket = "comparison" },
+    [ [=[['"]\s*(--|#|/\*)]=] ] = { "--", "#", "/*", long = [[--|#|/\*]] },
+    [ [=[;\s*(select|insert|update|delete|drop|alter|create|exec|execute|declare)\b]=] ] = {
+        "select", "insert", "update", "delete", "drop", "alter", "create", "exec", "declare" },
+    [ [=[\b(waitfor\s+delay|pg_sleep|benchmark)\s*[('"]]=] ] = {
+        "waitfor", "pg_sleep", "benchmark", long = "waitfor|pg_sleep|benchmark", bucket = "words" },
+    [ [=[(\{\{[^{}]{1,120}\}\}|\{%[^{}]{1,120}%\}|<%=[^%]{1,120}%>)]=] ] = { "{{", "%", long = [[\{\{|\{%|<%=]] },
+    [ [=[(class\.module\.classLoader|jndi:(ldap|rmi|dns|iiop))]=] ] = {
+        "class.module", "jndi:", long = [[class\.module|jndi:]], bucket = "words" },
+    [ [=[(rO0AB|O:\d+:"|a:\d+:\{)]=] ] = { "ro0ab", "o:", "a:", long = [=[ro0ab|:\d+:["{]]=], bucket = "words" },
+    [ [[\b(php|phar|expect|zip)://]] ] = { [[php://]], [[phar://]], [[expect://]], [[zip://]], long = [[://]] },
+    [ [=[(%0d%0a|%0a|%0d)\s*(set-cookie|location|content-type|content-length|http/)]=] ] = { "%", long = [=[%0[ad]]=] },
+    [ [=[\.\.[\\/]]=] ] = { "..", long = [[\.\.]] },
+    [ [=[(win\.ini|boot\.ini)]=] ] = { ".ini", long = [[\.ini]] },
+    [ [=[(;|\||&&|\|\|)\s*(cat|ls|id|whoami|uname|pwd|wget|curl|nc|bash|sh|chmod|rm)\b]=] ] = commands,
+    [ [=[`\s*(cat|ls|id|whoami|uname|wget|curl|nc|bash|sh|rm)\b[^`]*`]=] ] = { "`", long = "`" },
+    [OVERLONG] = { "%" },
 }
 
--- 大小写折叠仅用于纯 ASCII。含 NUL、非 ASCII 及预筛出错均使用完整正则。
-local SIGNAL = [=[[\x00\x80-\xff]|:\d]=]
 local MIN_SCAN = 256
 
 -- 此条仅由非空 ASCII 字面量组成，每个分支至少三个字节。只认完整原文。
@@ -82,8 +86,12 @@ local UA = [[(HTTrack|Nikto|nmap|masscan|zmap|zgrab|dirbuster|gobuster|feroxbust
 
 -- 短字段只扫一遍。每个必要片段保留至多四个连续字节；缩短只会
 -- 增加回退 PCRE 的次数。用最后两字节索引，再向前核对一到两个字节。
-local function short_filter(tokens)
+local function short_filter(tokens, dense)
     local fold, suffix = {}, {}
+    -- 仅初始化时构建的联合 UA 预筛使用连续数组，避免每个字节都查哈希表。
+    if dense then
+        for i = 1, 128 * 128 - 1 do suffix[i] = false end
+    end
     for b = 1, 127 do
         fold[b] = b >= 65 and b <= 90 and b + 32 or b
     end
@@ -121,41 +129,70 @@ local function short_possible(filter, text)
     return false
 end
 
+local function ua_tokens()
+    local branches = {}
+    for word in UA:gmatch("[^()|]+") do
+        branches[#branches + 1] = word:gsub("[A-Z]", function(c)
+            return string.char(c:byte() + 32)
+        end)
+    end
+    return branches
+end
+
 local function build_filter(valid, namespace)
     if namespace == "user-agent" and #valid == 1 and valid[1] == UA then
-        local branches = {}
-        for word in UA:gmatch("[^()|]+") do
-            branches[#branches + 1] = word:gsub("[A-Z]", function(c)
-                return string.char(c:byte() + 32)
-            end)
-        end
-        return { short = short_filter(branches) }
+        return { short = short_filter(ua_tokens()) }
     end
     if namespace ~= "args" and namespace ~= "cookie" then
         return nil
     end
     local short = {}
-    local tokens, seen = {}, { [HIGH] = true, [NUMBER] = true }
+    local buckets = { symbols = {}, words = {}, sql = {}, comparison = {} }
     for i = 1, #valid do
         local group = required[valid[i]]
         if not group then
             return nil
         end
-        for _, token in ipairs(group.short or group) do
-            if token ~= HIGH then
-                short[#short + 1] = token
-            end
-        end
         for _, token in ipairs(group) do
-            if not seen[token] then
-                tokens[#tokens + 1] = token
-                seen[token] = true
-            end
+            short[#short + 1] = token
+        end
+        local pattern = group.long or valid[i]
+        local parts = buckets[group.bucket or "symbols"]
+        if not parts[pattern] then
+            parts[#parts + 1] = pattern
+            parts[pattern] = true
         end
     end
-    -- 少量规则直接交给 PCRE，避免扫描成本超过原始匹配。
-    if #valid >= 16 then tokens.short = short_filter(short) end
-    return tokens
+    -- 长字段使用与原规则相同的 PCRE 选项，避免转小写及逐个片段重复扫全文。
+    -- 预筛不能编译时仍按原规则检测。
+    local long = {}
+    for name, parts in pairs(buckets) do
+        if #parts > 0 then
+            local pattern = table.concat(parts, "|")
+            if not _M.validate(pattern) then return nil end
+            long[name] = pattern
+        end
+    end
+    if not _M.validate(ASCII_OR_OVERLONG) or (long.sql and not _M.validate("select")) then return nil end
+    return { long = long, short = #valid >= 16 and short_filter(short) or nil }
+end
+
+-- 只合并两个已核对规则组的必要片段，不合并规则或 ID。即使精简了参数
+-- 规则组，也要让百分号回到原流程，以便检查每一轮解码后的 UA。
+function _M.ua_filter(ua, args)
+    if ua.total ~= 1 or ua.list[1] ~= UA
+        or not (ua.filter and ua.filter.short and args.filter and args.filter.short)
+        or #ua.rejected > 0 or #args.rejected > 0 then
+        return nil
+    end
+    local tokens = ua_tokens()
+    tokens[#tokens + 1] = "%"
+    for _, rule in ipairs(args.list) do
+        for _, token in ipairs(required[rule]) do
+            tokens[#tokens + 1] = token
+        end
+    end
+    return short_filter(tokens, true)
 end
 
 local function counter_dict()
@@ -183,21 +220,41 @@ local function record_runtime_error(rule, err)
     end
 end
 
-local function possible(tokens, subject)
-    local ok, from, to, err = pcall(ngx.re.find, subject, SIGNAL, FLAGS)
+function _M.ua_possible(filter, subject)
+    if #subject >= MIN_SCAN then return true end
+    local ok, maybe = pcall(short_possible, filter, subject)
+    if not ok then
+        record_runtime_error("user-agent prefilter", maybe)
+        return true
+    end
+    return maybe
+end
+
+local function signal(pattern, subject)
+    local ok, from, to, err = pcall(ngx.re.find, subject, pattern, FLAGS)
     err = err or (from == nil and type(to) == "string" and to or nil)
     if not ok or err then
-        record_runtime_error(SIGNAL, err or from)
-        return true
+        record_runtime_error(pattern, err or from)
+        return nil
     end
-    if from then
-        return true
+    return from ~= nil
+end
+
+local function possible(filter, subject)
+    -- 只有确认未命中（false）才可排除。nil 表示执行失败，必须回到完整规则。
+    if subject:byte() >= 128 then
+        local found = signal(ASCII_OR_OVERLONG, subject)
+        if found ~= true then return found == nil end
     end
-    local text = string.lower(subject)
-    for i = 1, #tokens do
-        if string.find(text, tokens[i], 1, true) then
-            return true
-        end
+    if string.find(subject, "\0", 1, true) then return true end
+    if filter.symbols and signal(filter.symbols, subject) ~= false then return true end
+    if filter.words and signal(filter.words, subject) ~= false then return true end
+    if filter.sql then
+        local found = signal("select", subject)
+        if found == nil or (found and signal(filter.sql, subject) ~= false) then return true end
+    end
+    if filter.comparison and string.find(subject, "=", 1, true) then
+        return signal(filter.comparison, subject) ~= false
     end
     return false
 end
@@ -303,8 +360,10 @@ function _M.match(obj, subject, should_allow)
                 elseif not maybe then
                     return false, nil
                 end
-            elseif #subject >= MIN_SCAN and #filter > 0 and not possible(filter, subject) then
-                return false, nil
+            elseif #subject >= MIN_SCAN and filter.long and not possible(filter.long, subject) then
+                -- 仅长字段必要条件全部排除才返回第四项。合并正则未命中、
+                -- 规则例外、预筛出错都不能证明 JSON 内部的原样字符串无候选。
+                return false, nil, nil, #obj.rejected == 0
             end
         end
         local ok, from, _, err = pcall(ngx.re.find, subject, obj.joined, FLAGS)

@@ -12,6 +12,8 @@ local samples = {
     "{{key}}", "{%key%}", "<%=key%>", "class.module.classLoader", "jndi:dns",
     "rO0AB", 'O:1:"', "a:1:{", "php://", "%0dlocation", "..\\", "win.ini", "boot.ini",
     ";ls", "|ls", "||ls", "&&ls", "\096ls\096", "%c1%", "%e0%8", "%f0%8", "\192", "\224\128", "\240\128",
+    "select item limit", "SeLeCt\n记录\nFrOm", "UNION\n目录\nsEleCt", "%0aHTTP/", "%0d%0alocation",
+    "WAITFOR DELAY'", "pg_sleep\"", "benchmark'", "etc///PASSWD", "%c0%", "\193", "\224\159", "\240\143",
 }
 local padding = string.rep("x9_", 175) .. " "
 
@@ -29,9 +31,10 @@ end
 for _, name in ipairs({"args", "cookie"}) do
     local lines = rules.load(conf.RulePath, name)
     local all = rules.compile(lines, name)
-    assert(all.filter and all.joined and #all.rejected == 0, name)
+    assert(all.filter.long and all.joined and #all.rejected == 0, name)
     for i, pattern in ipairs(lines) do
         local one = rules.compile({pattern}, name)
+        assert(one.filter.long, name .. " long filter missing for rule " .. i)
         local covered = false
         for _, sample in ipairs(samples) do
             if ngx.re.find(sample, pattern, "ijso") then
@@ -48,12 +51,23 @@ for _, name in ipairs({"args", "cookie"}) do
         assert(covered, name .. " needs a parity fixture for rule " .. i)
     end
     for _, size in ipairs({255, 256, 257, 512, 4096, 16384}) do
-        for _, chunk in ipairs({"ABC123", "中文", "mixed-case", "abc\0", "red green blue "}) do
+        for _, chunk in ipairs({"ABC123", "中文", "mixed-case", "abc\0", "red green blue ",
+                                "select dates and group tickets ", "lang=zh; city=%E6%9D%B1; ", "from=0&limit=20&"}) do
             local text = string.rep(chunk, math.ceil(size / #chunk)):sub(1, size)
             compare(all, text)
             compare(all, text .. " select x from")
         end
     end
+    -- 纯多字节正文中也要保留字节规则。ASCII 信号可以在字段末尾首次出现。
+    local unicode = string.rep("测试", 128)
+    assert(not compare(all, unicode))
+    for _, suffix in ipairs({"\192", "\193", "\224\128", "\240\143"}) do
+        assert(compare(all, unicode .. suffix) == (name == "args"))
+    end
+    for _, suffix in ipairs({'O:100:"', "a:200:{", "select id limit"}) do
+        assert(compare(all, unicode .. suffix))
+    end
+    assert(not compare(all, string.rep("2026-12-29T20:00:03.000Z ", 64)))
     local extra = "local_label_[0-9]+"
     lines[#lines + 1] = extra
     local extended = rules.compile(lines, name)
@@ -86,10 +100,12 @@ for _, sep in ipairs({"", " ", "\t", "\n", "\v", "\f", "\r", "\t \r\n"}) do
     end
 end
 
-local function check_short(one, all, sample)
+local function check_boundaries(one, all, sample)
     local upper = sample:upper()
     local tail = string.rep("f", 254 - #sample)
-    for _, text in ipairs({sample, upper .. " " .. tail, tail .. " " .. upper}) do
+    -- 255 字节走短筛，256 字节起切换长筛。UA 只有短筛，长输入必须回到原规则。
+    for _, text in ipairs({sample, upper .. " " .. tail, tail .. " " .. upper,
+                           tail .. "  " .. upper, "中" .. tail .. " " .. upper}) do
         assert(compare(one, text))
         assert(compare(all, text))
         assert(not compare(one, text, function() return true end))
@@ -112,7 +128,7 @@ for _, name in ipairs({"args", "cookie"}) do
         for _, sample in ipairs(short) do
             if ngx.re.find(sample, pattern, "ijso") then
                 assert(not sample:lower():find(fragment, 1, true))
-                check_short(one, all, sample)
+                check_boundaries(one, all, sample)
                 covered = true
             end
         end
@@ -126,11 +142,102 @@ end
 local ua = rules.compile(rules.load(conf.RulePath, "user-agent"), "user-agent")
 assert(ua.joined and ua.filter.short and ua.total == 1)
 for branch in ua.list[1]:gmatch("[^()|]+") do
-    check_short(ua, ua, branch)
+    check_boundaries(ua, ua, branch)
     assert(compare(ua, branch:lower()))
 end
 local custom = rules.compile({ua.list[1], "other_client"}, "user-agent")
 assert(not custom.filter and compare(custom, "other_client"))
+
+-- 联合预筛只能在两个规则组都没有候选且不需要解码时返回 false。
+local args = rules.compile(rules.load(conf.RulePath, "args"), "args")
+local joint = assert(rules.ua_filter(ua, args))
+assert(not rules.ua_filter(custom, args))
+assert(not rules.ua_filter(ua, rules.compile({"other_client"}, "args")))
+assert(not rules.ua_possible(joint, "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"))
+local function ua_candidate(value)
+    assert(rules.ua_possible(joint, value), "joint UA filter lost a candidate")
+    checks = checks + 1
+end
+for word in ua.list[1]:gmatch("[^()|]+") do
+    ua_candidate(word:lower())
+    ua_candidate(string.rep("z", 254 - #word) .. " " .. word:upper())
+end
+for _, s in ipairs(short) do
+    if ngx.re.find(s, args.joined, "ijso") then
+        ua_candidate(s)
+        ua_candidate(s:upper() .. " " .. string.rep("z", 254 - #s))
+    end
+end
+for _, s in ipairs({"plain%41", "test%2541", "%u0041", "中文", "\0", string.rep("z", 256)}) do
+    ua_candidate(s)
+end
+
+-- 只替换本地副本的正文来源。JSON 解码、百分号解码、规则及 PCRE 都使用真实实现。
+local json = require "lib.json"
+local text
+local load_body = assert(loadfile(conf.RulePath .. "../lib/body.lua"))
+setfenv(load_body, setmetatable({ ngx = {
+    var = { http_content_type = "application/example+json" },
+    req = { read_body = function() end, get_body_data = function() return text end },
+} }, { __index = getfenv(1) }))
+local body = load_body()
+local function compare_json(obj, input, limits, except)
+    text = input
+    local function inspect()
+        local calls, id = 0
+        body.init(limits or {}, obj, rules, function(set, value)
+            calls = calls + 1
+            local hit, rule, rid, excluded = rules.match(set, value, except)
+            if hit then id = rid end
+            return hit, rule, rid, excluded
+        end)
+        local hit, rule, kind = body.check()
+        return hit, rule, kind, id, calls
+    end
+    local filter = obj.filter
+    obj.filter = nil
+    local a, b, c, d = inspect()
+    obj.filter = filter
+    local x, y, z, id, calls = inspect()
+    assert(a == x and b == y and c == z and d == id, "JSON verdict, label or ID changed")
+    checks = checks + 1
+    return x, calls, id
+end
+local prefix = '{"pad":"' .. padding .. '",'
+local hit, count = compare_json(args, prefix .. '"key":["中文",true,null,"value"]}')
+assert(not hit and count == 1, "raw prefilter did not cover unchanged JSON strings")
+for _, size in ipairs({255, 256, 257}) do
+    local plain = '{"k":"' .. string.rep("x", size - 8) .. '"}'
+    local blocked, calls = compare_json(args, plain)
+    assert(not blocked and calls == (size < 256 and 3 or 1))
+end
+local _, _, skipped_id = rules.match(args, "select item from")
+local _, _, next_id = rules.match(args, "java.lang")
+local allowed = 0
+local remaining, _, rid = compare_json(args, prefix .. [["k":["select item from","java.lang"]}]],
+    nil, function(_, id)
+        if id == skipped_id then allowed = allowed + 1; return true end
+    end)
+assert(allowed == 2 and remaining and next_id and rid == next_id and rid ~= skipped_id)
+for _, sample in ipairs(short) do
+    local field = json.encode(sample)
+    compare_json(args, prefix .. '"k":' .. field .. '}')
+    compare_json(args, prefix .. field .. ':false}')
+    compare_json(args, prefix .. '"k":' .. field .. '}', nil, function() return true end)
+end
+for _, field in ipairs({[["or\t2=2"]], [["\u006aava.lang"]], [["%256aava.lang"]], [["\u00256aava.lang"]]}) do
+    assert(compare_json(args, prefix .. '"k":' .. field .. '}'))
+    assert(compare_json(args, prefix .. field .. ':0}'))
+end
+assert(compare_json(args, prefix .. '"v":null}', { json_max_fields = 4 }))
+assert(compare_json(args, prefix .. '"v":[1]}', { json_max_depth = 2 }))
+assert(not compare_json(args, prefix .. '"v":"a","v":"b"}', { json_max_fields = 5 }))
+local extended = rules.load(conf.RulePath, "args")
+extended[#extended + 1] = "^local_marker$"
+local custom_args = rules.compile(extended, "args")
+assert(not rules.ua_filter(ua, custom_args))
+assert(compare_json(custom_args, prefix .. '"v":"local_marker"}'))
+assert(compare_json(custom_args, prefix .. '"local_marker":0}'))
 
 for _, name in ipairs({"args", "cookie", "user-agent"}) do
     local all = rules.compile(rules.load(conf.RulePath, name), name)

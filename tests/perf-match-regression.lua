@@ -55,6 +55,8 @@ local function test()
     end)
     assert(hit and rule == obj.list[2] and id == obj.ids[2] and next_index == 3 and calls == 3)
     assert(rules.stats().runtime_errors == 2 and logs == 1)
+    assert(rules.ua_possible({}, "normal client"), "UA 联合预筛异常仍需执行原检查")
+    assert(rules.stats().runtime_errors == 3 and logs == 1)
     print("OK   " .. checks .. " short-filter traces passed")
 end
 

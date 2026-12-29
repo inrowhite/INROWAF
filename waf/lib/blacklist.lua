@@ -226,15 +226,20 @@ function _M.lookup(ip, ip_int)
         return true, "local", ip
     end
 
-    if worker_local_matcher and ipmod.matcher_match(worker_local_matcher, ip, ip_int) then
-        return true, "local", ip
+    -- 空匹配器不需要解析客户端地址。两个共享字典里的实时封禁仍逐请求查询。
+    if worker_local_matcher and worker_local_matcher.count > 0 then
+        ip_int = ip_int or ipmod.v4_to_int(ip)
+        if ipmod.matcher_match(worker_local_matcher, ip, ip_int) then
+            return true, "local", ip
+        end
     end
 
     if rdb_dict:get(ip) then
         return true, "redis", ip
     end
 
-    if worker_rdb_matcher and ipmod.matcher_match(worker_rdb_matcher, ip, ip_int) then
+    if worker_rdb_matcher and worker_rdb_matcher.count > 0
+        and ipmod.matcher_match(worker_rdb_matcher, ip, ip_int or ipmod.v4_to_int(ip)) then
         return true, "redis", ip
     end
 

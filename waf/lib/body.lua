@@ -332,7 +332,14 @@ local function json_depth_within(text, max_depth)
 end
 
 
-local function match_json_string(value)
+-- 每个简单 JSON 转义至少产生下列字节之一。含 Unicode 转义时整份
+-- JSON 按常规检测。其余情形仅对能证明逐字节未变的字符串复用原文预筛。
+local ESCAPED_BYTES = '["\\/\b\f\n\r\t]'
+
+local function match_json_string(value, state)
+    if state.covered and (not state.escapes or not string_find(value, ESCAPED_BYTES)) then
+        return false, nil
+    end
     local hit, rule = match_request(args_rules, value)
     if hit or not util.has_variants(value) then
         return hit, rule
@@ -358,7 +365,7 @@ local function check_json_value(value, depth, state)
     end
 
     if type(value) == "string" then
-        return match_json_string(value)
+        return match_json_string(value, state)
     end
     if type(value) ~= "table" or value == json.null then
         return false, nil
@@ -370,7 +377,7 @@ local function check_json_value(value, depth, state)
             if state.nodes > cfg.json_max_fields then
                 return true, "json field limit exceeded"
             end
-            local hit, rule = match_json_string(key)
+            local hit, rule = match_json_string(key, state)
             if hit then
                 return true, rule
             end
@@ -384,7 +391,7 @@ local function check_json_value(value, depth, state)
 end
 
 
-local function check_json(body)
+local function check_json(body, excluded)
     if not json_depth_within(body, cfg.json_max_depth) then
         return true, "json depth limit exceeded"
     end
@@ -393,7 +400,13 @@ local function check_json(body)
     if not ok or decoded == nil then
         return false, nil
     end
-    return check_json_value(decoded, 1, { nodes = 0 })
+    -- 未转义的键和值逐字节包含在原文中，外围双引号同样保留词边界。
+    -- 只有已核对的长字段预筛排除全部候选时才可复用这次检查。
+    -- 仍按解码结果遍历每个节点，保留重复键、null、深度和节点预算的语义。
+    local covered = excluded == true and not string_find(body, "%", 1, true)
+    local escapes = covered and string_find(body, "\\", 1, true)
+    if escapes and string_find(body, "\\u", escapes, true) then covered = false end
+    return check_json_value(decoded, 1, { nodes = 0, covered = covered, escapes = escapes })
 end
 
 
@@ -413,18 +426,7 @@ function _M.check()
         return false, nil, nil
     end
 
-    -- 缺失 Content-Type 不能当成"没有正文"放行；无 Content-Length、
-    -- Transfer-Encoding 且读不到正文的请求会在后续判定为无正文并自然放行。
-    local content_type = ngx.var.http_content_type
-    if type(content_type) ~= "string" then
-        content_type = ""
-    end
-
-    -- 媒体类型大小写不敏感：后端普遍按不敏感解析，而 "Application/Json"
-    -- 这类写法若在 WAF 侧匹配不到，就会变成"后端解析、WAF 不过检"的绕过。
-    -- boundary 等参数值保持原始大小写，只对判断用的副本做 lower。
-    local ctype_lower = string_lower(content_type)
-
+    -- 所有方法都读取正文。只有确实取得正文后才需要查询媒体类型。
     local length = tonumber(ngx.var.http_content_length)
     if length and length > cfg.max_size then
         return true, "post body exceeds inspection limit", "post-body"
@@ -432,7 +434,6 @@ function _M.check()
 
     ngx.req.read_body()
     local body = ngx.req.get_body_data()
-    local body_file = ngx.req.get_body_file and ngx.req.get_body_file()
 
     if not body or body == "" then
         -- 正文超过 client_body_buffer_size 会被 nginx 落临时文件，get_body_data
@@ -442,6 +443,7 @@ function _M.check()
         --   1) 正文落在临时文件里（body_file 非空），Content-Length / chunked 都适用；
         --   2) 声明了 Content-Length；3) 声明了 Transfer-Encoding。
         -- 三者皆无则视为本就无正文，放行。
+        local body_file = ngx.req.get_body_file and ngx.req.get_body_file()
         local te = ngx.var.http_transfer_encoding
         local has_body = (body_file and body_file ~= "")
             or (length and length > 0)
@@ -457,7 +459,12 @@ function _M.check()
         return true, "post body exceeds inspection limit", "post-body"
     end
 
-    local media_type = ctype_lower:match("^%s*([^;%s]+)") or ""
+    -- 缺失类型仍做通用检测。只对媒体类型转小写，保留 boundary 的原始大小写。
+    local content_type = ngx.var.http_content_type
+    if type(content_type) ~= "string" then
+        content_type = ""
+    end
+    local media_type = string_lower(content_type:match("^%s*([^;%s]+)") or "")
     if media_type == "multipart/form-data" then
         local boundary = get_boundary(content_type)
         if not boundary then
@@ -484,7 +491,7 @@ function _M.check()
 
     -- JSON（含 +json）、XML、文本和未知类型都做通用检测，避免后端支持的
     -- 媒体类型比 WAF 白名单更多时形成绕过。
-    local hit, rule = match_request(args_rules, body)
+    local hit, rule, _, excluded = match_request(args_rules, body)
     if hit then
         return true, rule, "post-body"
     end
@@ -500,7 +507,7 @@ function _M.check()
     end
 
     if media_type == "application/json" or media_type:match("%+json$") then
-        hit, rule = check_json(body)
+        hit, rule = check_json(body, excluded)
         if hit then
             return true, rule, "post-body"
         end

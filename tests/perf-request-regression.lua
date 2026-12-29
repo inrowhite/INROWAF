@@ -4,6 +4,7 @@ local saved_ngx = ngx
 local util = require "lib.util"
 local rules = require "lib.rules"
 local old_match, old_read = rules.match, util.read_lines
+local old_preload = package.preload["lib.core"]
 local modules = {}
 for _, name in ipairs({"core", "body", "stats", "blacklist", "failure", "log"}) do
     local id = "lib." .. name
@@ -129,10 +130,60 @@ local function run()
     ngx.ctx, ngx.var.uri = {}, "/elsewhere"
     core.exec()
     same(ngx.status, 403)
+
+    -- 名单为空也必须每次查询实时封禁。切换同一个地址的状态，确认不缓存裁决。
+    local function visit(addr, want)
+        ngx.var = { remote_addr = addr, uri = "/orders", request_uri = "/orders" }
+        ngx.ctx, ngx.status = {}, 200
+        core.exec()
+        same(ngx.status, want)
+    end
+    for _, name in ipairs({"localipblacklist", "rdbipblacklist"}) do
+        visit(ip, 200)
+        shared[name]:set(ip, 1, 60)
+        visit(ip, 403)
+        shared[name]:delete(ip)
+        visit(ip, 200)
+    end
+    -- 精确白名单优先，宽泛白名单仍排在封禁之后。IPv6 和映射地址也要保持一致。
+    util.read_lines = function(path)
+        if path == "test/ipwhitelist" then return {"192.0.2.7/32", "192.0.2.0/24", "2001:db8::/48"} end
+        if path == "test/ipblacklist" then return {"192.0.2.0/28", "2001:db8::/64"} end
+        return {}
+    end
+    assert(core.init(cfg))
+    visit("192.0.2.7", 200)
+    visit("192.0.2.8", 403)
+    visit("::ffff:192.0.2.8", 403)
+    visit("2001:db8::7", 403)
+    visit("192.0.2.128", 200)
+    visit("2001:db8:0:1::7", 200)
     same(require("lib.failure").stats().total, 0)
+
+    -- 实际执行 access_by_lua_file 入口，覆盖预加载、冷加载及二者的异常路由。
+    local entry = assert(loadfile("waf/waf.lua"))
+    local events = {}
+    local function note(where, err)
+        events[#events + 1] = where .. "/" .. tostring(err)
+    end
+    local stub = { exec = function() error("exec failed", 0) end, handle_failure = note }
+    package.loaded["lib.core"] = stub
+    entry()
+    same(events[1], "entry/exec failed")
+    package.loaded["lib.core"] = nil
+    package.preload["lib.core"] = function() return stub end
+    entry()
+    same(events[2], "entry/exec failed")
+    package.loaded["lib.core"] = nil
+    package.loaded["lib.failure"] = { handle = note }
+    package.preload["lib.core"] = function() error("load failed", 0) end
+    entry()
+    same(events[3], "entry/load failed")
+    same(#events, 3)
 end
 
 local ok, err = pcall(run)
+package.preload["lib.core"] = old_preload
 ngx, rules.match, util.read_lines = saved_ngx, old_match, old_read
 for id, saved in pairs(modules) do package.loaded[id] = saved or nil end
 if not ok then error(err, 0) end
