@@ -597,6 +597,7 @@ function _M.init(config)
             error("缺少 lua_shared_dict：需要 urllimit 与 iplimit")
         end
 
+        rules.configure_native(config.native_scan_library)
         url_rules = compile_rules("url")
         args_rules = compile_rules("args")
         ua_rules = compile_rules("user-agent")

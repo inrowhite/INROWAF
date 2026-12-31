@@ -168,6 +168,26 @@ local DECODE_ESCAPES = {
 }
 
 
+-- 仅借用可选的 C 解码器处理单个带简单转义的长字符串。
+-- 对象、重复键、数字、深度及错误位置仍由原解析器决定。Tengine 无此依赖时照常工作。
+local has_native, native = pcall(require, "cjson.safe")
+local native_decode = has_native and type(native) == "table" and native.decode
+
+local function simple_string(s, i, quote)
+    while s:byte(quote - 1) == 92 do
+        local first = quote - 1
+        while s:byte(first - 1) == 92 do first = first - 1 end
+        if (quote - first) % 2 == 0 then break end
+        quote = s:find('"', quote + 1, true)
+        if not quote then return end
+    end
+    if quote - i < 256 then return end
+    local token = s:sub(i - 1, quote)
+    if token:find("\\u", 1, true) or token:find("\0", 1, true) then return end
+    local ok, value = pcall(native_decode, token)
+    if ok and type(value) == "string" then return value, quote + 1 end
+end
+
 local function decode_string(s, i)
     -- 只在首个引号前查找反斜杠，避免每个短字段都搜索剩余的整篇 JSON。
     local quote = s:find('"', i, true)
@@ -175,6 +195,10 @@ local function decode_string(s, i)
         local value = s:sub(i, quote - 1)
         if not value:find("\\", 1, true) then
             return value, quote + 1
+        end
+        if native_decode and #s - i >= 256 then
+            local decoded, pos = simple_string(s, i, quote)
+            if decoded then return decoded, pos end
         end
     end
 

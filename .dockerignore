@@ -10,6 +10,7 @@ deploy/*
 waf/*
 !waf/config.lua
 !waf/init.lua
+!waf/metrics.lua
 !waf/redis.lua
 !waf/upfile.lua
 !waf/upload.lua
@@ -25,6 +26,7 @@ waf/lib/*
 !waf/lib/ip.lua
 !waf/lib/json.lua
 !waf/lib/log.lua
+!waf/lib/native.lua
 !waf/lib/policy.lua
 !waf/lib/rules.lua
 !waf/lib/settings.lua

@@ -48,20 +48,24 @@ The simulator checks only the selected field. After saving, validate the configu
 
 ## Performance overhead
 
-We compared [b7ee46c](https://github.com/inrowhite/INROWAF/tree/b7ee46c772a14fc9fdf8563684bb0581745b55ab) with [def98be](https://github.com/inrowhite/INROWAF/tree/def98be1a6b3a5293ebe532d940c155f0825c719) on one GitHub Actions Linux runner. OpenResty 1.25.3.2 used one worker and 16 persistent connections. Throughput is the median of six rounds in requests per second.
+**The default Lua prefilter requires no C build.** This update moves the Prometheus handler to [metrics.lua](waf/metrics.lua) and optimizes short URL checks and escaped JSON strings. When upgrading, update the [Nginx configuration](docs/deployment.md#升级与回滚) alongside the Lua files.
 
-| Allowed request | No WAF¹ | Before | After | Change | Throughput loss¹ | Added P95¹ |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Plain GET | 112,006 | 27,120 | 31,207 | +15.1% | 72.1% | +0.390 ms |
-| GET with 5 parameters | 109,580 | 25,330 | 30,646 | +21.0% | 72.0% | +0.412 ms |
-| 4 KiB JSON POST | 38,533 | 13,032 | 14,448 | +10.9% | 62.5% | +0.805 ms |
-| 4 KiB Cookie | 59,747 | 17,214 | 19,358 | +12.5% | 67.6% | +0.662 ms |
+Both columns below run the same version with full protection. Enabling the experimental native prefilter increased mixed throughput by 4.97% and throughput for text with rule keywords by 16.49%. Multilingual JSON p99 latency rose 5.48%. Test your workload before enabling it.
 
-¹ The no-WAF column shows the control for the newer build. Loss and added P95 latency use that control. Both the before and after columns have INROWAF enabled.
+| Allowed request | Default RPS | Native RPS | Change | Default loss | Native loss |
+|---|---:|---:|---:|---:|---:|
+| Plain GET | 54,152 | 54,556 | +0.75% | 31.05% | 30.05% |
+| GET with 5 parameters | 50,178 | 51,893 | +3.42% | 35.29% | 32.82% |
+| 4 KiB JSON | 17,822 | 19,344 | +8.54% | 44.31% | 38.60% |
+| 4 KiB Cookie | 24,461 | 26,908 | +10.01% | 51.51% | 45.62% |
+| Multilingual JSON | 13,724 | 13,880 | +1.13% | 56.23% | 55.56% |
+| Complex Cookie | 21,298 | 22,575 | +6.00% | 64.28% | 61.82% |
+| Text with rule keywords | 17,842 | 20,785 | +16.49% | 43.83% | 33.88% |
+| Mixed traffic | 22,271 | 23,378 | +4.97% | 51.20% | 49.30% |
 
-The table shows the first run. On a second runner, plain GET throughput rose 26.9% and the five-parameter GET rose 38.9%. The supplemental workloads varied. Mixed traffic fell 1.5% in the first run and rose 9.9% in the repeat. Each comparison uses its own runner and baseline.
+Six-round medians on Linux loopback with OpenResty 1.25.3.2, one worker and 16 persistent connections. Each loss uses its own control with INROWAF unloaded. The test raised CC thresholds and excluded TLS and upstream work. All eight workloads exceeded the 10% loss target.
 
-Both configurations read the body and return a minimal response. Detection, statistics and CC counters stayed active. We raised the rate limits only in the temporary instance. The long fields use repeated ASCII characters. The test excludes TLS and upstream processing. [Eight workloads, tail latency and raw data](docs/testing.md#benchmark) · [Same-runner benchmark](https://github.com/inrowhite/INROWAF/actions/runs/52463795247) · [Repeat run](https://github.com/inrowhite/INROWAF/actions/runs/52465003133)
+In a separate same-runner comparison against [3fae2dd](https://github.com/inrowhite/INROWAF/commit/3fae2dd76741566c4dc5675df55a65dc5d1e7ba3), this version with native prefiltering improved plain GET, 4 KiB JSON and mixed throughput by **67.87%, 22.35% and 52.04%**. Those gains include all code and configuration changes. [Results and limitations](docs/benchmarks/round3.md) · [Enable or roll back](docs/deployment.md#native-scan)
 
 ## Quick start
 

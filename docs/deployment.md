@@ -100,7 +100,27 @@ curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1/waf-admin/
 
 确认 `ready=1`、`degraded=0`、`enabled=1`，四组规则数与发布清单一致。正式拦截还应看到 `redirect=1`。本机匿名访问管理页应返回 401。再通过受控入口登录，核对正常业务请求、记录写入与统计增长。代理、Redis 和异常策略见[运维指南](operations.md)。
 
+<a id="native-scan"></a>
+## 可选的原生预筛
+
+默认使用 Lua 路径。主机脚本和示例镜像包含加载模块，不自动编译或启用动态库。需要试验时，在与运行环境匹配的 Linux 构建环境中，从仓库根目录执行以下命令。
+
+```sh
+mkdir -p build
+gcc -std=c99 -O3 -Wall -Wextra -Werror -shared -fPIC -nostdlib \
+  -o build/scan.so native/scan.c
+SCAN_LIB="$PWD/build/scan.so" python3 -Bu tests/native_check.py
+```
+
+验证脚本需要 [OpenResty 集成测试环境](testing.md)，仅向临时配置注入库路径。检查启用、缺库回退、规则差分及重新关闭。部署时只加载经过验证的本机库，将文件和上层目录设为服务账号不可写。动态库在 worker 进程内执行，Lua 异常处理无法隔离原生崩溃。
+
+在独立实例的 `waf/config.lua` 将 `native_scan_library` 从 `false` 改为受信任的绝对路径，例如 `"/usr/local/lib/inrowaf/scan.so"`。按启动验收步骤检查并重载。缺库、ABI 不匹配或自检失败会记录告警并保留 Lua 路径。服务就绪本身不能证明原生扫描已生效。
+
+回退时设回 `false` 并重载。确认旧 worker 已退出后再移除旧库。不要覆盖运行中的动态库。
+
 ## 升级与回滚
+
+**从内联指标版本升级时**，先复制 `waf/metrics.lua` 和 `waf/lib/native.lua`。在原 `location = /waf-metrics` 内仅将指标输出的 `content_by_lua_block` 替换为 `content_by_lua_file /etc/nginx/conf/waf/metrics.lua;`，按实际目录调整路径，保留来源限制、响应类型和跳过标志。旧站点只更新 Lua 文件不会获得这项配置优化。回滚时同时恢复匹配的配置和代码。
 
 1. 记录生效版本、规则数、监控基线和变更窗口。限制并发管理写入，备份站点配置、服务单元、WAF 代码、规则及运行名单、认证文件和密钥引用。限制备份权限，保留可回退的二进制或镜像。
 2. 在独立目录对比新版与现有文件。安装脚本会复制同名文件，升级时手工合并本地规则与路径配置，保留 `settings.conf`、`ipblacklist`、`ban_reasons.json` 和上传数据。同步更新 Nginx 路由、监控字段、许可声明与服务配置。

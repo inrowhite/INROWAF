@@ -63,7 +63,7 @@ local required = {
         "or ", "nd ", long = [[(?:or|nd)\s]], bucket = "comparison" },
     [ [=[['"]\s*(--|#|/\*)]=] ] = { "--", "#", "/*", long = [[--|#|/\*]] },
     [ [=[;\s*(select|insert|update|delete|drop|alter|create|exec|execute|declare)\b]=] ] = {
-        "select", "insert", "update", "delete", "drop", "alter", "create", "exec", "declare" },
+        "select", "insert", "update", "delete", "drop", "alter", "create", "exec", "declare", statement = true },
     [ [=[\b(waitfor\s+delay|pg_sleep|benchmark)\s*[('"]]=] ] = {
         "waitfor", "pg_sleep", "benchmark", long = "waitfor|pg_sleep|benchmark", bucket = "words" },
     [ [=[(\{\{[^{}]{1,120}\}\}|\{%[^{}]{1,120}%\}|<%=[^%]{1,120}%>)]=] ] = { "{{", "%", long = [[\{\{|\{%|<%=]] },
@@ -79,10 +79,49 @@ local required = {
     [OVERLONG] = { "%" },
 }
 
+-- 仅替换内置表达式的执行形式。纯空白注释完全属于原分隔符字符集，
+-- 无需占用注释预算。含其他字符的注释必须在首个非分隔符之前的
+-- 最后一个 /* 处开始，正文不含 * 或 /，结束位置也唯一，故可原子提交。
+-- 保留原文、规则顺序、ID、例外和日志，编译失败时沿用原式。
+local CALL_RULE = [=[\b(?:alert|confirm|prompt)[\s/*]*(?:/\*[^*/]{0,500}\*/[\s/*]*){0,64}\(]=]
+local CALL_EXEC = [=[\b(?:alert|confirm|prompt)(?>[\s/*]*/\*(?=\s*+[^\s*/])[^*/]{1,500}+\*/){0,64}[\s/*]*+\(]=]
+
 local MIN_SCAN = 256
 
 -- 此条仅由非空 ASCII 字面量组成，每个分支至少三个字节。只认完整原文。
 local UA = [[(HTTrack|Nikto|nmap|masscan|zmap|zgrab|dirbuster|gobuster|feroxbuster|dirsearch|wfuzz|ffuf|nuclei|httpx|whatweb|wafw00f|wpscan|joomscan|droopescan|acunetix|nessus|openvas|appscan|netsparker|w3af|arachni|commix|havij|pangolin|hydra|medusa|patator|xray|vulmap|afrog|libwww|PycURL|sqlmap|sqln|z-grab|grabber|harvest|paros|webinspect|zaproxy|zmeu|httperf|bench| SF/)]]
+
+local native_compile
+function _M.configure_native(path)
+    native_compile = nil
+    if not path or path == "" then return false end
+    local ok, compile = pcall(function() return require("lib.native").open(path) end)
+    if not ok then
+        ngx.log(ngx.WARN, "INROWAF native scan unavailable; using Lua checks")
+        return false
+    end
+    native_compile = compile
+    return true
+end
+
+local function attach_native(filter, tokens)
+    if native_compile then
+        local ok, scan = pcall(native_compile, tokens)
+        if ok then filter.native = scan end
+    end
+    return filter
+end
+
+-- 只有返回 0 才是明确排除。候选仍走原检查，异常时本 worker 停用此表。
+local function excluded_native(filter, text)
+    local ok, answer = pcall(filter.native, text)
+    if ok and answer == 0 then return true end
+    if not ok or answer ~= 1 then
+        filter.native = nil
+        ngx.log(ngx.WARN, "INROWAF native scan failed; using Lua checks")
+    end
+    return false
+end
 
 -- 短字段只扫一遍。每个必要片段保留至多四个连续字节；缩短只会
 -- 增加回退 PCRE 的次数。用最后两字节索引，再向前核对一到两个字节。
@@ -111,10 +150,11 @@ local function short_filter(tokens, dense)
             end
         end
     end
-    return { fold = fold, suffix = suffix }
+    return attach_native({ fold = fold, suffix = suffix }, tokens)
 end
 
 local function short_possible(filter, text)
+    if filter.native and excluded_native(filter, text) then return false end
     local fold, suffix = filter.fold, filter.suffix
     local prev, a, b = 0, 0, 0
     for i = 1, #text do
@@ -139,7 +179,61 @@ local function ua_tokens()
     return branches
 end
 
+-- 短 URL 的必要片段。每个分支都必须包含至少一个片段；
+-- 只针对原文完全匹配的内置规则。NUL、非 ASCII 和未知规则走完整 PCRE。
+local url_required = {
+    [ [=[\.(svn|htaccess|bash_history|git|DS_Store)([?/]|$)]=] ] = { "." },
+    [ [=[\.(bak|inc|old|mdb|sql|backup|java|class|swp|tar|gz|zip)([?/]|$)]=] ] = { "." },
+    [ [=[(vhost|bbs|host|wwwroot|www|site|root|hytop|flashfxp).*\.rar]=] ] = { "." },
+    [ [=[java\.lang]=] ] = { "." },
+    [ [=[/(attachments|upimg|images|css|uploadfiles|html|uploads|templets|static|template|data|inc|forumdata|upload|includes|cache|avatar)/[\w.\-]+\.(php\d?|jspx?|jspf|phtml|phar)]=] ] = { "." },
+    [ [=[/\.env(\.[\w.-]+)?([?/]|$)]=] ] = { "." },
+    [ [=[/\.(aws|docker|npmrc|dockercfg|htpasswd)([?/]|$)]=] ] = { "." },
+    [ [=[/(id_rsa|id_dsa|\.aws/credentials|\.docker/config\.json)([?/]|$)]=] ] = { ".", "/id_" },
+    [ [=[/(actuator|druid|swagger-ui|v2/api-docs|v3/api-docs|server-status|server-info|jmx-console|web-console|invoker/(EJB|JMX))([?/]|$)]=] ] = { "/act", "/dru", "/swa", "/v2", "/v3", "/ser", "/jmx", "/web", "/inv" },
+    [ [=[/(debug|waf-config|wafapi|nginx_status)([?/]|$)]=] ] = { "/deb", "/waf", "/ngi" },
+    [ [=[/phpinfo\.php]=] ] = { "." },
+    [ [=[(jndi:|class\.module\.classLoader)]=] ] = { ":", "." },
+    [ OVERLONG ] = { "%" },
+}
+
+-- 原生层只处理 ASCII 必要片段。需要上下文的分号语句和比较规则
+-- 保留原 PCRE。没有 select 时两条 SQL 分支同样可由各自的另一前提排除。
+local function native_long(long, valid)
+    local tokens = {}
+    for _, rule in ipairs(valid) do
+        local group = required[rule]
+        if group.bucket == "sql" then
+            group = {"from","limit","union"}
+        elseif group.bucket == "comparison" then
+            group = {}
+        elseif group.statement then
+            long.statement = rule
+            group = {}
+        elseif group.long == [[\(]] then
+            group = {"("}
+        elseif rule == OVERLONG then
+            group = {"%c","%e0","%f0"}
+        elseif group.long == [=[%0[ad]]=] then
+            group = {"%0"}
+        elseif group.long == [[\{\{|\{%|<%=]] then
+            group = {"{{","{%","<%="}
+        end
+        for _, token in ipairs(group) do tokens[#tokens+1] = token end
+    end
+    attach_native(long, tokens)
+end
+
 local function build_filter(valid, namespace)
+    if namespace == "url" then
+        local tokens = {}
+        for _, rule in ipairs(valid) do
+            local group = url_required[rule]
+            if not group then return nil end
+            for _, token in ipairs(group) do tokens[#tokens + 1] = token end
+        end
+        return { short = short_filter(tokens) }
+    end
     if namespace == "user-agent" and #valid == 1 and valid[1] == UA then
         return { short = short_filter(ua_tokens()) }
     end
@@ -174,6 +268,7 @@ local function build_filter(valid, namespace)
         end
     end
     if not _M.validate(ASCII_OR_OVERLONG) or (long.sql and not _M.validate("select")) then return nil end
+    if native_compile and #valid >= 16 then native_long(long,valid) end
     return { long = long, short = #valid >= 16 and short_filter(short) or nil }
 end
 
@@ -241,6 +336,13 @@ local function signal(pattern, subject)
 end
 
 local function possible(filter, subject)
+    if filter.native and excluded_native(filter, subject) then
+        if filter.statement and string.find(subject, ";", 1, true)
+            and signal(filter.statement, subject) ~= false then return true end
+        if filter.comparison and string.find(subject, "=", 1, true)
+            and signal(filter.comparison, subject) ~= false then return true end
+        return false
+    end
     -- 只有确认未命中（false）才可排除。nil 表示执行失败，必须回到完整规则。
     if subject:byte() >= 128 then
         local found = signal(ASCII_OR_OVERLONG, subject)
@@ -311,11 +413,17 @@ function _M.compile(lines, namespace)
         end
     end
 
+    local exec = {}
     local joined = nil
     if #valid > 0 then
         local parts = {}
         for i = 1, #valid do
-            parts[i] = "(?:" .. valid[i] .. ")"
+            local pattern = valid[i]
+            if pattern == CALL_RULE and _M.validate(CALL_EXEC) then
+                pattern = CALL_EXEC
+            end
+            exec[i] = pattern
+            parts[i] = "(?:" .. pattern .. ")"
         end
         joined = table.concat(parts, "|")
 
@@ -328,6 +436,7 @@ function _M.compile(lines, namespace)
 
     return {
         list = valid,
+        exec = exec,
         ids = ids,
         total = #valid,
         joined = joined,
@@ -384,7 +493,7 @@ function _M.match(obj, subject, should_allow)
     local allowed_hit = false
     local match_errors = false
     for i = 1, obj.total do
-        local rok, from, _, rerr = pcall(ngx.re.find, subject, list[i], FLAGS)
+        local rok, from, _, rerr = pcall(ngx.re.find, subject, (obj.exec or list)[i], FLAGS)
         if not rok then
             match_errors = true
             record_runtime_error(list[i], from)

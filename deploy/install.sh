@@ -21,10 +21,10 @@ echo "==> 复制 INROWAF 代码到 $WAF_DIR"
 # 只安装发布文件，保留目标目录已有的认证、运行配置和封禁数据。
 mkdir -p "$WAF_DIR/lib" "$WAF_DIR/admin" "$WAF_DIR/wafconf"
 cp "$SRC/LICENSE" "$SRC/THIRD_PARTY_NOTICES.md" "$WAF_DIR/"
-for name in config.lua init.lua redis.lua upfile.lua upload.lua waf.lua waf.html; do
+for name in config.lua init.lua metrics.lua redis.lua upfile.lua upload.lua waf.lua waf.html; do
     cp "$SRC/waf/$name" "$WAF_DIR/"
 done
-for name in blacklist.lua body.lua core.lua dashboard.lua failure.lua ip.lua json.lua log.lua policy.lua rules.lua settings.lua stats.lua util.lua; do
+for name in blacklist.lua body.lua core.lua dashboard.lua failure.lua ip.lua json.lua log.lua native.lua policy.lua rules.lua settings.lua stats.lua util.lua; do
     cp "$SRC/waf/lib/$name" "$WAF_DIR/lib/"
 done
 for name in api.lua app.js index.html INROWAF.svg style.css ui-utils.js; do

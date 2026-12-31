@@ -51,9 +51,10 @@ jobs:
         working-directory: baseline
         run: |
           set -eo pipefail
-          for f in tests/{bench-linux.sh,bench_client.go,bench_compare.py,bench.py,ci-nginx.conf,ci_engine.py,mode_ci.py,integration.py} nginx.conf; do
+          for f in tests/{bench-linux.sh,bench_client.go,bench_compare.py,bench.py,ci-nginx.conf,ci_engine.py,mode_ci.py,integration.py}; do
             cmp "$f" "../current/$f"
           done
+          python3 ../current/tests/check_benchmark_config.py . ../current
           echo "# Baseline $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
           sh tests/bench-linux.sh | tee -a "$GITHUB_STEP_SUMMARY"
           cat build/benchmark.json

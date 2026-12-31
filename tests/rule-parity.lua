@@ -2,6 +2,25 @@
 local rules = require "lib.rules"
 local conf = require "config"
 local checks = 0
+
+-- 长正常文本应在两条匹配路径下均放行，且不能因运行错误而放行。
+for _, namespace in ipairs({"args", "cookie"}) do
+    local obj = rules.compile(rules.load(conf.RulePath, namespace), namespace)
+    local filter = obj.filter
+    for _, size in ipairs({1, 64, 500, 1500, 50000}) do
+        for _, gap in ipairs({string.rep(" ", size), string.rep("\t", size),
+                "/*" .. string.rep("a", size), string.rep("/**/", size),
+                "/*" .. string.rep("x", size) .. "*/", string.rep("b", size)}) do
+            local text = "alert" .. gap .. " report"
+            obj.filter = nil
+            assert(not rules.match(obj, text))
+            obj.filter = filter
+            assert(not rules.match(obj, text))
+            assert(rules.stats().runtime_errors == 0)
+            checks = checks + 1
+        end
+    end
+end
 local samples = {
     "../", ":$", "$" .. "{", "select item from", "union select", "having 0", "sleep()",
     "database (", "etc/passwd", "group by x(", "echo(", "java.lang", "<iframe",
@@ -15,6 +34,25 @@ local samples = {
     "select item limit", "SeLeCt\n记录\nFrOm", "UNION\n目录\nsEleCt", "%0aHTTP/", "%0d%0alocation",
     "WAITFOR DELAY'", "pg_sleep\"", "benchmark'", "etc///PASSWD", "%c0%", "\193", "\224\159", "\240\143",
 }
+-- 对比同一份 Lua 解析器在有、无可选字符串加速时的结果和错误位置。
+do
+    local original = package.loaded["cjson.safe"]
+    local fast = assert(loadfile(conf.RulePath .. "../lib/json.lua"))()
+    package.loaded["cjson.safe"] = {}
+    local slow = assert(loadfile(conf.RulePath .. "../lib/json.lua"))()
+    package.loaded["cjson.safe"] = original
+    for _, n in ipairs({0, 254, 255, 256, 257, 4096}) do
+        for _, tail in ipairs({[[\n]], [[\\]], [[\/]], [[\u4e2d]], [[\z]], "\0", [[\"]], [[\\\"]]}) do
+            local token = '"x\\n' .. string.rep("界", n) .. tail .. '"'
+            for _, text in ipairs({token, token .. "!", token:sub(1, -2)}) do
+                local a, b = fast.decode(text)
+                local c, d = slow.decode(text)
+                assert(a == c and b == d, "escaped string decoder changed result")
+                checks = checks + 1
+            end
+        end
+    end
+end
 local padding = string.rep("x9_", 175) .. " "
 
 local function compare(obj, subject, except)
@@ -28,6 +66,25 @@ local function compare(obj, subject, except)
     return x
 end
 
+do
+    local lines = rules.load(conf.RulePath, "url")
+    local urls = rules.compile(lines, "url")
+    assert(urls.filter and urls.filter.short)
+    for _, part in ipairs({"echo", "books", "id_rsa", "id_dsa", "actuator", "druid", "swagger-ui",
+            "v2/api-docs", "v3/api-docs", "server-status", "server-info", "jmx-console", "web-console",
+            "invoker/EJB", "invoker/JMX", "debug", "waf-config", "wafapi", "nginx_status",
+            "a.bak", ".env", "jndi:", "%c1%", "\192", "中文", "ab\0cd"}) do
+        for _, size in ipairs({0, 230, 250, 260}) do
+            local text = "/" .. string.rep("x",size) .. "/" .. part:upper() .. "?page=2"
+            compare(urls, text)
+            compare(urls, text, function() return true end)
+        end
+    end
+    lines[#lines+1] = "^/local_marker$"
+    local custom = rules.compile(lines, "url")
+    assert(not custom.filter and rules.match(custom, "/local_marker"))
+end
+
 for _, name in ipairs({"args", "cookie"}) do
     local lines = rules.load(conf.RulePath, name)
     local all = rules.compile(lines, name)
@@ -35,6 +92,31 @@ for _, name in ipairs({"args", "cookie"}) do
     for i, pattern in ipairs(lines) do
         local one = rules.compile({pattern}, name)
         assert(one.filter.long, name .. " long filter missing for rule " .. i)
+        if pattern:find("alert|confirm|prompt", 1, true) then
+            assert(one.exec[1] ~= pattern and one.list[1] == pattern)
+            for _, a in ipairs({"", " ", "/", "/**/", "/* */", "/*note*/", "/*(*/", "/*", "*/"}) do
+                for _, b in ipairs({"", "\t", "/*x*/", "/*a b*/", "/**/", "*/", "/*("}) do
+                    for _, tail in ipairs({"(", " report"}) do
+                        local text = "Confirm" .. a .. b .. tail
+                        local from, _, err = ngx.re.find(text, pattern, "ijso")
+                        assert(not err)
+                        local hit, label, id = rules.match(one, text)
+                        assert(hit == (from ~= nil), "compiled call rule differs")
+                        if hit then
+                            assert(label == pattern and id == one.ids[1])
+                            assert(not rules.match(one, text, function() return true end))
+                        end
+                        checks = checks + 1
+                    end
+                end
+            end
+            for _, n in ipairs({63,64,65}) do
+                assert(rules.match(one, "prompt"..string.rep("/*x*/", n).."(") == (n <= 64))
+            end
+            for _, n in ipairs({499,500,501}) do
+                assert(rules.match(one, "alert/*"..string.rep("x", n).."*/(") == (n <= 500))
+            end
+        end
         local covered = false
         for _, sample in ipairs(samples) do
             if ngx.re.find(sample, pattern, "ijso") then
@@ -124,6 +206,31 @@ for _, name in ipairs({"args", "cookie"}) do
         for j = 2, 16 do isolated[j] = sentinel end
         local one = rules.compile(isolated, name)
         assert(one.joined and one.filter.short and #one.rejected == 0, name .. " " .. i)
+        if pattern:find("alert|confirm|prompt", 1, true) then
+            assert(one.exec[1] ~= pattern and one.list[1] == pattern)
+            for _, a in ipairs({"", " ", "/", "/**/", "/* */", "/*note*/", "/*(*/", "/*", "*/"}) do
+                for _, b in ipairs({"", "\t", "/*x*/", "/*a b*/", "/**/", "*/", "/*("}) do
+                    for _, tail in ipairs({"(", " report"}) do
+                        local text = "Confirm" .. a .. b .. tail
+                        local from, _, err = ngx.re.find(text, pattern, "ijso")
+                        assert(not err)
+                        local hit, label, id = rules.match(one, text)
+                        assert(hit == (from ~= nil), "compiled call rule differs")
+                        if hit then
+                            assert(label == pattern and id == one.ids[1])
+                            assert(not rules.match(one, text, function() return true end))
+                        end
+                        checks = checks + 1
+                    end
+                end
+            end
+            for _, n in ipairs({63,64,65}) do
+                assert(rules.match(one, "prompt"..string.rep("/*x*/", n).."(") == (n <= 64))
+            end
+            for _, n in ipairs({499,500,501}) do
+                assert(rules.match(one, "alert/*"..string.rep("x", n).."*/(") == (n <= 500))
+            end
+        end
         local covered = false
         for _, sample in ipairs(short) do
             if ngx.re.find(sample, pattern, "ijso") then
@@ -248,5 +355,36 @@ for _, name in ipairs({"args", "cookie", "user-agent"}) do
     end
 end
 
+if conf.native_scan_library then
+    local test = rules.compile(rules.load(conf.RulePath,"args"),"args")
+    assert(test.filter.long.native and test.filter.short.native)
+    local compile = require("lib.native").open(conf.native_scan_library)
+    local tokens = {"bash", ";bash", " bash", "class.module", "having", "java.lang", "ab", "bbab", "b ab"}
+    local scan = compile(tokens)
+    for _, token in ipairs(tokens) do
+        for _, value in ipairs({token,token:upper(),(token:gsub(" ", "\t"))}) do
+            assert(scan("example "..value.." end") == 1)
+            checks = checks + 1
+        end
+    end
+    local phrase = compile({";bash", " bash", "class.module", "java.lang", "having"})
+    assert(phrase("Please read the morning news.") == 0)
+    local count = 0
+    for _, token in ipairs(short) do
+        for _, size in ipairs({0, 255, 256, 512, 4096}) do
+            compare(test, string.rep("x",size) .. " " .. token)
+            count = count + 1
+        end
+    end
+    for _, fail in ipairs({function() return -1 end, function() error("test") end}) do
+        for _, size in ipairs({0,512}) do
+            local f = size == 0 and test.filter.short or test.filter.long
+            f.native = fail
+            assert(compare(test, string.rep("x",size) .. " java.lang"))
+            assert(f.native == nil)
+        end
+    end
+    assert(count > 0)
+end
 assert(rules.stats().runtime_errors == 0)
 ngx.say("OK ", checks)
